@@ -116,6 +116,29 @@ routers are mounted there, only what they share. Here `/nothing` answers `404` c
 `X-Traced`, and `/admin/nothing` runs `requireAdmin` too, answering `403` unless the request carries
 `X-Admin`, and `404` when it does.
 
+### Behind a reverse proxy
+
+A proxy in front of the server reports the client's address, scheme and host in `Forwarded` or
+`X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, but any client can send those headers
+too. `trustedProxies` takes the CIDR blocks the proxies' connections come from and believes the
+headers only from a peer in one of them:
+
+```avin
+val app = router
+  use(trustedProxies(["10.0.0.0/8", "fd00::/8"]))
+  get("/whoami", r -> Response.text(200, s"${r.remote.getOrElse("-")} ${r.scheme.getOrElse("http")} ${r.host.getOrElse("-")}"))
+```
+
+As a builder, `router().use(trustedProxies(["10.0.0.0/8", "fd00::/8"])).get("/whoami", whoami)`.
+
+From a trusted proxy, every middleware and handler inside it reads the client from the request's
+`remote`, `scheme` and `host`, as it would with no proxy in front, and the proxy itself from
+`forwarding`. The client is found by walking the addresses from the nearest hop past every trusted
+one, so addresses a client wrote at the front of the list are never believed; a malformed list
+leaves the peer as the client. From any other peer the forwarding headers are removed. Attach it at
+the root, so it covers the table's `404` and `405` too, and before anything that sets a body
+decoding.
+
 ### Compiling
 
 `compile()` walks the tree once into a `RouteTable`, a segment trie that answers each request

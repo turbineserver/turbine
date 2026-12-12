@@ -1,11 +1,11 @@
 module tests
 
 // The README's examples: the users router declared by a block, mounted and served, specificity
-// between `/me` and `/:id`; the same routers built by the builder form; and the middleware order of
-// the admin scope in both forms.
+// between `/me` and `/:id`; the same routers built by the builder form; the middleware order of
+// the admin scope in both forms; and the trusted-proxy middleware at the root in both forms.
 import avin.net.http
 import avin.net.http.{Response, ServerRequest}
-import dev.turbineserver.turbine.{get, Middleware, mount, router, RouteTable, scope, use}
+import dev.turbineserver.turbine.{get, Middleware, mount, router, RouteTable, scope, trustedProxies, use}
 
 readmeUser(r: ServerRequest) -> Response = Response.text(200, s"user ${r.param("id")}")
 
@@ -111,3 +111,42 @@ readmeMiddlewareBuilder()
     router().use(readmeRequireAdmin).get("/stats", readmeStats)
   ).get("/", readmeHome)
   readmeMiddlewareAnswers(app.compile().ok.get)
+
+readmeWhoami(r: ServerRequest) -> Response =
+  Response.text(200, s"${r.remote.getOrElse("-")} ${r.scheme.getOrElse("http")} ${r.host.getOrElse("-")}")
+
+val readmeProxied = router
+  use(trustedProxies(["10.0.0.0/8", "fd00::/8"]))
+  get(
+    "/whoami",
+    r -> Response.text(200, s"${r.remote.getOrElse("-")} ${r.scheme.getOrElse("http")} ${r.host.getOrElse("-")}")
+  )
+
+val readmeProxiedBuilt = router().use(trustedProxies(["10.0.0.0/8", "fd00::/8"])).get("/whoami", readmeWhoami)
+
+// The README's claims about the reverse-proxy example, against `table`.
+readmeProxyAnswers(table: RouteTable)
+  val headers = [
+    ("X-Forwarded-For", "6.6.6.6, 203.0.113.9"),
+    ("X-Forwarded-Proto", "https"),
+    ("X-Forwarded-Host", "api.example"),
+    ("Host", "inner")
+  ]
+  val proxied = table.handle(ServerRequest("GET", "/whoami", headers, remote = Some("10.0.0.2")))
+  assertEq(proxied.text, "203.0.113.9 https api.example")
+  val direct = table.handle(ServerRequest("GET", "/whoami", headers, remote = Some("198.51.100.7")))
+  assertEq(direct.text, "198.51.100.7 http inner")
+  val malformed = [("X-Forwarded-For", "203.0.113.9, unknown"), ("X-Forwarded-Proto", "https"), ("Host", "inner")]
+  assertEq(
+    table.handle(ServerRequest("GET", "/whoami", malformed, remote = Some("fd00::2"))).text,
+    "fd00::2 http inner"
+  )
+  assertEq(table.handle(ServerRequest("GET", "/nothing", headers, remote = Some("10.0.0.2"))).status, 404)
+
+@test("the README's reverse-proxy example: the client read from a trusted proxy, nothing from anyone else")
+readmeProxy()
+  readmeProxyAnswers(readmeProxied.compile().ok.get)
+
+@test("the README's reverse-proxy builder answers as its block does")
+readmeProxyBuilder()
+  readmeProxyAnswers(readmeProxiedBuilt.compile().ok.get)
