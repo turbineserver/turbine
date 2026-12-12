@@ -1,0 +1,302 @@
+module tests
+
+// The block form: `router` and an indented block declaring routes, middleware, mounts and scopes
+// one per line, answering the same `Router` the builder form does, with the same matching, the same
+// middleware scoping and the same errors.
+import dev.turbineserver.turbine.{
+  delete, get, head, mount, options, patch, post, put, route, router, Router, scope, use
+}
+
+// Each endpoint of `r` as its method, its full pattern and how many middleware cover it.
+shape(r: Router) -> Vector[string] = r.endpoints().map(e -> s"${e.method} ${e.pattern} ${e.middleware.length}")
+
+@test("a block declares a route for every verb, and `route` for any method")
+blockVerbs()
+  val api = router
+    get("/r", say("get"))
+    post("/r", say("post"))
+    put("/r", say("put"))
+    patch("/r", say("patch"))
+    delete("/r", say("delete"))
+    head("/r", say("head"))
+    options("/r", say("options"))
+    route("PURGE", "/r", say("purge"))
+  val table = compiled(api)
+  assertEq(got(table, "/r"), "200 get")
+  for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "PURGE"]
+    assertEq(got(table, method, "/r"), s"200 ${method.toLower}")
+
+@test("a block answers the same endpoints and dispatch as the builder form declaring the same routes")
+blockEquivalent()
+  val users = router().get("/me", say("me")).get("/:id", say("user"))
+  val built = router()
+    .use(tag("log"))
+    .get("/health", say("health"))
+    .post("/users", say("create"))
+    .mount("/users", users)
+    .mount("/admin", router().use(tag("admin")).get("/stats", say("stats")).delete("/cache", say("clear")))
+  val block = router
+    use(tag("log"))
+    get("/health", say("health"))
+    post("/users", say("create"))
+    mount("/users", users)
+    scope("/admin")
+      use(tag("admin"))
+      get("/stats", say("stats"))
+      delete("/cache", say("clear"))
+  assertEq(shape(block), shape(built))
+  assertEq(
+    shape(block),
+    [
+      "GET /health 1", "POST /users 1", "GET /users/me 1", "GET /users/:id 1", "GET /admin/stats 2",
+      "DELETE /admin/cache 2"
+    ]
+  )
+  val a = compiled(block)
+  val b = compiled(built)
+  for (method, target) in [
+    ("GET", "/health"),
+    ("POST", "/users"),
+    ("GET", "/users/me"),
+    ("GET", "/users/7"),
+    ("GET", "/admin/stats"),
+    ("DELETE", "/admin/cache"),
+    ("HEAD", "/admin/stats"),
+    ("PUT", "/health"),
+    ("GET", "/nowhere")
+  ]
+    assertEq(got(a, method, target), got(b, method, target))
+  assertEq(got(a, "/users/7"), "200 log(user id=7)")
+  assertEq(got(a, "DELETE", "/admin/cache"), "200 log(admin(clear))")
+
+@test("a block's routes match by specificity, never by the order its lines declare them")
+blockSpecificity()
+  val api = router
+    get("/users/*rest", say("rest"))
+    get("/users/:id", say("user"))
+    get("/users/me", say("me"))
+  val table = compiled(api)
+  assertEq(got(table, "/users/me"), "200 me")
+  assertEq(got(table, "/users/7"), "200 user id=7")
+  assertEq(got(table, "/users/7/posts"), "200 rest rest=7/posts")
+
+@test("a scope is reached at its prefix, a pattern of `/` at the prefix itself")
+blockScope()
+  val api = router
+    get("/", say("root"))
+    scope("/admin")
+      get("/", say("admin"))
+      get("/stats", say("stats"))
+  val table = compiled(api)
+  assertEq(got(table, "/"), "200 root")
+  assertEq(got(table, "/admin"), "200 admin")
+  assertEq(got(table, "/admin/stats"), "200 stats")
+  assertEq(got(table, "/stats"), "404 Not Found")
+
+@test("scopes nest two and three deep, their prefixes joined and binding parameters")
+blockNestedScopes()
+  val api = router
+    scope("/orgs/:org")
+      get("/", say("org"))
+      scope("/teams/:team")
+        get("/", say("team"))
+        scope("/members")
+          get("/:member", say("member"))
+  assertEq(
+    shape(api),
+    ["GET /orgs/:org 0", "GET /orgs/:org/teams/:team 0", "GET /orgs/:org/teams/:team/members/:member 0"]
+  )
+  val table = compiled(api)
+  assertEq(got(table, "/orgs/a"), "200 org org=a")
+  assertEq(got(table, "/orgs/a/teams/b"), "200 team org=a team=b")
+  assertEq(got(table, "/orgs/a/teams/b/members/c"), "200 member org=a team=b member=c")
+
+@test("a scope at `/` adds its routes at the block's own root")
+blockScopeAtRoot()
+  val api = router
+    scope("/")
+      use(tag("s"))
+      get("/x", say("x"))
+    get("/y", say("y"))
+  val table = compiled(api)
+  assertEq(got(table, "/x"), "200 s(x)")
+  assertEq(got(table, "/y"), "200 y")
+
+@test("a block's middleware runs in the order written, the first outermost, before or after its routes")
+blockMiddlewareOrder()
+  val api = router
+    get("/x", say("x"))
+    use(tag("a"), tag("b"))
+    use(tag("c"))
+    get("/y", say("y"))
+  val table = compiled(api)
+  assertEq(got(table, "/x"), "200 a(b(c(x)))")
+  assertEq(got(table, "/y"), "200 a(b(c(y)))")
+
+@test("a scope's middleware covers only the scope, inside its parents', at every depth")
+blockMiddlewareNested()
+  val api = router
+    use(tag("a"))
+    get("/top", say("top"))
+    scope("/m")
+      get("/y", say("y"))
+      scope("/l")
+        use(tag("c"))
+        get("/x", say("x"))
+      use(tag("b"))
+    scope("/sibling")
+      get("/z", say("z"))
+  val table = compiled(api)
+  assertEq(got(table, "/m/l/x"), "200 a(b(c(x)))")
+  assertEq(got(table, "/m/y"), "200 a(b(y))")
+  assertEq(got(table, "/sibling/z"), "200 a(z)")
+  assertEq(got(table, "/top"), "200 a(top)")
+
+@test("a scope's middleware may answer without its handler, and guards only that scope")
+blockMiddlewareShortCircuit()
+  val api = router
+    get("/open", say("open"))
+    scope("/admin")
+      use(tag("outer"), deny, tag("inner"))
+      get("/x", say("x"))
+  val table = compiled(api)
+  assertEq(got(table, "/open"), "200 open")
+  assertEq(got(table, "/admin/x"), "401 outer(denied)")
+
+@test("a block-built router mounts into a builder chain, at several prefixes")
+blockIntoBuilder()
+  val admin = router
+    use(tag("admin"))
+    get("/stats", say("stats"))
+  val table = compiled(router().use(tag("app")).mount("/admin", admin).mount("/staff", admin).get("/", say("home")))
+  assertEq(got(table, "/admin/stats"), "200 app(admin(stats))")
+  assertEq(got(table, "/staff/stats"), "200 app(admin(stats))")
+  assertEq(got(table, "/"), "200 app(home)")
+
+@test("a builder-built router mounts into a block, and a block-built one into a block")
+builderIntoBlock()
+  val billing = router().use(tag("billing")).get("/invoices", say("invoices"))
+  val reports = router
+    get("/daily", say("daily"))
+  val api = router
+    use(tag("app"))
+    mount("/billing", billing)
+    mount("/reports", reports)
+    scope("/v2")
+      mount("/billing", billing)
+  val table = compiled(api)
+  assertEq(got(table, "/billing/invoices"), "200 app(billing(invoices))")
+  assertEq(got(table, "/reports/daily"), "200 app(daily)")
+  assertEq(got(table, "/v2/billing/invoices"), "200 app(billing(invoices))")
+
+@test("a block-built router is an ordinary router: the builder's methods derive from it and leave it as it was")
+blockThenBuilder()
+  val base = router
+    get("/a", say("a"))
+  val more = base.get("/b", say("b")).use(tag("m"))
+  assertEq(shape(base), ["GET /a 0"])
+  assertEq(shape(more), ["GET /a 1", "GET /b 1"])
+  assertEq(got(compiled(more), "/a"), "200 m(a)")
+
+@test("an empty block, inline or as a block of `()`, declares an empty router, as `router()` does")
+blockEmpty()
+  val inline = router(())
+  val written = router
+    ()
+  assertEq(shape(inline), Vector.empty[string]())
+  assertEq(shape(written), Vector.empty[string]())
+  assertEq(got(compiled(inline), "/"), "404 Not Found")
+  val withEmptyScope = router
+    get("/x", say("x"))
+    scope("/empty")
+      ()
+  assertEq(shape(withEmptyScope), ["GET /x 0"])
+
+@test("a single declaration may be written in `router`'s parentheses")
+blockInline()
+  val api = router(get("/x", say("x")))
+  assertEq(got(compiled(api), "/x"), "200 x")
+
+@test("the router a block answers stays as it was when a closure made in the block declares more after it")
+blockClosureAfterwards()
+  var later: () -> unit = () -> ()
+  val api = router
+    get("/x", say("x"))
+    later = () -> get("/y", say("y"))
+  later()
+  later()
+  assertEq(shape(api), ["GET /x 0"])
+
+@test("a block may name its given with `using`, and the verbs still find it")
+blockNamedGiven()
+  val api = router using block ->
+    get("/x", say("x"))
+  assertEq(shape(api), ["GET /x 0"])
+
+@test("a block is code: its routes may come from a loop and a condition")
+blockControlFlow()
+  val withAdmin = true
+  val api = router
+    for name in ["a", "b", "c"]
+      get(s"/$name", say(name))
+    if withAdmin then get("/admin", say("admin"))
+  assertEq(shape(api), ["GET /a 0", "GET /b 0", "GET /c 0", "GET /admin 0"])
+
+@test("`return` in a block leaves the block, keeping what it declared before")
+blockReturn()
+  val api = router
+    get("/before", say("before"))
+    if true then return
+    get("/after", say("after"))
+  assertEq(shape(api), ["GET /before 0"])
+
+@test("a block runs once, when `router` is called, and the router it answers does not change after")
+blockRunsOnce()
+  var runs = 0
+  val api = router
+    runs += 1
+    get("/x", say("x"))
+  assertEq(runs, 1)
+  compiled(api)
+  compiled(router().mount("/a", api).mount("/b", api))
+  assertEq(runs, 1)
+  assertEq(shape(api), ["GET /x 0"])
+
+@test("conflicts inside a block are the builder's errors")
+blockConflicts()
+  val block = router
+    get("/users/:id", say("a"))
+    get("/users/:name", say("b"))
+    get("/x", say("x"))
+    get("/x", say("y"))
+  val built = router().get("/users/:id", say("a")).get("/users/:name", say("b")).get("/x", say("x")).get("/x", say("y"))
+  assertEq(problems(block), problems(built))
+  assertEq(problems(block).map(p -> p.message), problems(built).map(p -> p.message))
+  assertEq(problems(block).length, 2)
+
+@test("a conflict across a scope boundary is the builder's error across a mount")
+blockConflictAcrossScope()
+  val block = router
+    get("/admin/:id", say("a"))
+    scope("/admin")
+      get("/:name", say("b"))
+  val built = router().get("/admin/:id", say("a")).mount("/admin", router().get("/:name", say("b")))
+  assertEq(problems(block), problems(built))
+  assertEq(problems(block).map(p -> p.message), problems(built).map(p -> p.message))
+
+@test("malformed patterns, methods and scope prefixes in a block are the builder's errors")
+blockMalformed()
+  val block = router
+    get("nope", say("a"))
+    route("BAD METHOD", "/x", say("b"))
+    get("/:", say("c"))
+    scope("/trailing/")
+      get("/y", say("d"))
+  val built = router()
+    .get("nope", say("a"))
+    .route("BAD METHOD", "/x", say("b"))
+    .get("/:", say("c"))
+    .mount("/trailing/", router().get("/y", say("d")))
+  assertEq(problems(block), problems(built))
+  assertEq(problems(block).map(p -> p.message), problems(built).map(p -> p.message))
+  assertEq(problems(block).length, 4)

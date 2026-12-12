@@ -1,0 +1,68 @@
+module dev.turbineserver.turbine
+
+// The block form of a router. `router` followed by an indented block declares the router's routes,
+// middleware and mounts one per line, with no receiver written:
+//
+//   val api = router
+//     use(logging)
+//     get("/users", listUsers)
+//     scope("/admin")
+//       use(requireAdmin)
+//       get("/stats", stats)
+//
+// The block answers the same immutable `Router` the builder form does, so the two forms mix freely
+// and compile through the same `compile`. Each line of the block adds to the router the block is
+// declaring, which the block's verbs find as a given: a `RouterBlock`, made by `router` and
+// `scope`, and passed to nothing else.
+
+import avin.net.http.Handler
+
+// The router `body` declares: its routes, its middleware and the routers mounted under it, in the
+// order its lines declare them.
+router(body: (using RouterBlock) -> unit) -> Router
+  given block = RouterBlock(router())
+  body()
+  block.current
+
+// The router a block is declaring, as far as its lines so far have declared it. Only the block
+// form's verbs change it.
+private class RouterBlock(var current: Router)
+
+// Declares a route for `method`, as `Router.route` does.
+route(method: string, pattern: string, handler: Handler, using block: RouterBlock)
+  block.current = block.current.route(method, pattern, handler)
+
+// Declares a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
+get(pattern: string, handler: Handler, using block: RouterBlock) = route("GET", pattern, handler)
+
+// Declares a route for `POST`.
+post(pattern: string, handler: Handler, using block: RouterBlock) = route("POST", pattern, handler)
+
+// Declares a route for `PUT`.
+put(pattern: string, handler: Handler, using block: RouterBlock) = route("PUT", pattern, handler)
+
+// Declares a route for `PATCH`.
+patch(pattern: string, handler: Handler, using block: RouterBlock) = route("PATCH", pattern, handler)
+
+// Declares a route for `DELETE`.
+delete(pattern: string, handler: Handler, using block: RouterBlock) = route("DELETE", pattern, handler)
+
+// Declares a route for `HEAD`.
+head(pattern: string, handler: Handler, using block: RouterBlock) = route("HEAD", pattern, handler)
+
+// Declares a route for `OPTIONS`.
+options(pattern: string, handler: Handler, using block: RouterBlock) = route("OPTIONS", pattern, handler)
+
+// Covers every route of the block's router with `middleware`, as `Router.use` does: the routes its
+// own lines declare and those of every scope and mount under it, wherever in the block the `use` is
+// written, and no route outside it.
+use(middleware: Middleware*, using block: RouterBlock)
+  block.current = block.current.use(middleware*)
+
+// Mounts `child` under `prefix`, as `Router.mount` does.
+mount(prefix: string, child: Router, using block: RouterBlock)
+  block.current = block.current.mount(prefix, child)
+
+// Mounts the router `body` declares under `prefix`: the block's routes are reached at `prefix`
+// followed by their patterns, and its `use` covers only them.
+scope(prefix: string, body: (using RouterBlock) -> unit, using block: RouterBlock) = mount(prefix, router(body))

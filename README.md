@@ -8,28 +8,60 @@ requests through the engine's server, with the engine's `ServerRequest`, `Respon
 
 ## Routers
 
-A `Router` is an immutable value. `router()` makes an empty one, and each of `get`, `post`, `put`,
-`patch`, `delete`, `head`, `options` and `route(method, …)`, `use` and `mount` answers a new router,
-leaving the one it was called on as it was:
+A `Router` is an immutable value. `router` followed by an indented block declares one, a route,
+middleware or mount on each line: `get`, `post`, `put`, `patch`, `delete`, `head`, `options` and
+`route(method, …)` declare routes, `use` adds middleware, `mount(prefix, router)` mounts another
+router, and `scope(prefix)` followed by a block of its own declares a router mounted at that prefix:
 
 ```avin
 import avin.net.http
 import avin.net.http.{Response, ServerRequest}
-import dev.turbineserver.turbine.{Middleware, router}
+import dev.turbineserver.turbine.{get, mount, router, scope}
 
 user(r: ServerRequest) -> Response = Response.text(200, s"user ${r.param("id")}")
 
 me(r: ServerRequest) -> Response = Response.text(200, "the signed-in user")
 
-val users = router().get("/me", me).get("/:id", user)
+posts(r: ServerRequest) -> Response = Response.text(200, s"posts of ${r.param("id")}")
 
-val app = router().get("/health", _ -> Response.text(200, "ok")).mount("/users", users)
+val users = router
+  get("/me", me)
+  get("/:id", user)
+
+val app = router
+  get("/health", _ -> Response.text(200, "ok"))
+  mount("/users", users)
+  scope("/users/:id")
+    get("/posts", posts)
 
 main()
   val table = app.compile().ok.get
   val server = http.serve("127.0.0.1", 8080, table.handle).ok.get
   server.join()
 ```
+
+A block runs once, when `router` is called, and answers the router it declared; the verbs exist only
+inside one, so a `get` written anywhere else does not compile. A block is ordinary code, so routes
+may come from a loop or a condition, and `return` leaves the block, keeping what it declared so far.
+A block of no declarations is `router(())`.
+
+### The builder form
+
+The same routers can be built by calling methods on them. `router()` makes an empty router, and each
+of the same verbs, as a method, answers a new router, leaving the one it was called on as it was:
+
+```avin
+val users = router().get("/me", me).get("/:id", user)
+
+val app = router()
+  .get("/health", _ -> Response.text(200, "ok"))
+  .mount("/users", users)
+  .mount("/users/:id", router().get("/posts", posts))
+```
+
+Both forms make the same `Router`, so they mix: a router declared by a block can be mounted in a
+builder chain, a built one mounted in a block, and the builder's methods derive new routers from a
+block's.
 
 A router knows nothing of where it is mounted: its patterns are relative, routers nest to any depth,
 and one router may be mounted in several places. Patterns are written as the engine's router writes
@@ -52,8 +84,9 @@ for other methods only is answered `405` with an `Allow` header, and one matched
 A middleware is a `Handler -> Handler`: it is given the handler it covers and answers the one that
 runs in its place, calling that handler or answering without it. There is no `next()`. `use` covers
 every route in the router's subtree, its own and those mounted under it, whether they are declared
-before or after the `use`, and nothing outside it. Middleware run in the order written, the first
-outermost, a parent's outside its child's:
+before or after the `use`, and nothing outside it; in a block, the block's subtree, so a `use` in a
+`scope` covers only that scope. Middleware run in the order written, the first outermost, a parent's
+outside its child's:
 
 ```avin
 val traced: Middleware = h -> r -> h(r).withHeader("X-Traced", "yes")
@@ -62,10 +95,16 @@ forbidden() -> Response = Response.text(403, "admins only")
 
 val requireAdmin: Middleware = h -> r -> if r.header("X-Admin") == Some("yes") then h(r) else forbidden()
 
-val admin = router().use(requireAdmin).get("/stats", stats)
-
-val app = router().use(traced).mount("/admin", admin).get("/", home)
+val app = router
+  use(traced)
+  scope("/admin")
+    use(requireAdmin)
+    get("/stats", stats)
+  get("/", home)
 ```
+
+As a builder, the same router is
+`router().use(traced).mount("/admin", router().use(requireAdmin).get("/stats", stats)).get("/", home)`.
 
 Here `/admin/stats` runs `traced`, then `requireAdmin`, then `stats`; `/` runs `traced` and `home`.
 
