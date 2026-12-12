@@ -585,11 +585,7 @@ proxyBeforeDecoding()
   val table = compiled(router().use(trustedProxies(["10.0.0.0/8"]), gunzipping).post("/body", readWhole))
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
 
-// TODO: un-ignore when ServerRequest.withRemote keeps the body decoding (avin 0.0.50)
-@test(
-    "a body decoding set outside the trusted-proxy middleware survives it",
-    ignore: "ServerRequest.withRemote drops the body decoding"
-)
+@test("a body decoding set outside the trusted-proxy middleware survives it")
 proxyAfterDecoding()
   val table = compiled(router().use(gunzipping, trustedProxies(["10.0.0.0/8"])).post("/body", readWhole))
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
