@@ -68,6 +68,32 @@ readmeMiddlewareAnswers(table: RouteTable)
   val home = table.handle(ServerRequest("GET", "/"))
   assertEq(s"${home.status} ${home.text} ${home.header("X-Traced")}", "200 home Some(yes)")
 
+// The README's claims about the middleware example's unmatched requests, against `table`.
+readmeUnmatchedAnswers(table: RouteTable)
+  val missing = table.handle(ServerRequest("GET", "/nothing"))
+  assertEq(s"${missing.status} ${missing.header("X-Traced")}", "404 Some(yes)")
+  val refused = table.handle(ServerRequest("GET", "/admin/nothing"))
+  assertEq(s"${refused.status} ${refused.text} ${refused.header("X-Traced")}", "403 admins only Some(yes)")
+  val admitted = table.handle(ServerRequest("GET", "/admin/nothing", [("X-Admin", "yes")]))
+  assertEq(s"${admitted.status} ${admitted.header("X-Traced")}", "404 Some(yes)")
+  val wrongMethod = table.handle(ServerRequest("POST", "/", [("X-Admin", "yes")]))
+  assertEq(s"${wrongMethod.status} ${wrongMethod.header("X-Traced")}", "405 Some(yes)")
+
+@test("the README's middleware covers unmatched requests: `/nothing` and `/admin/nothing`, in both forms")
+readmeMiddlewareUnmatched()
+  val app = router
+    use(readmeTraced)
+    scope("/admin")
+      use(readmeRequireAdmin)
+      get("/stats", readmeStats)
+    get("/", readmeHome)
+  readmeUnmatchedAnswers(app.compile().ok.get)
+  val built = router().use(readmeTraced).mount(
+    "/admin",
+    router().use(readmeRequireAdmin).get("/stats", readmeStats)
+  ).get("/", readmeHome)
+  readmeUnmatchedAnswers(built.compile().ok.get)
+
 @test("the README's middleware: `traced` covers everything, `requireAdmin` only the admin scope")
 readmeMiddleware()
   val app = router

@@ -35,6 +35,20 @@ impl Endpoint
   // The handler with its middleware applied, the first of them outermost.
   wrapped -> Handler = middleware.foldRight(handler, (m, h) -> m(h))
 
+// A middleware of a chain with the scope it was added in: `scope` numbers one router at one place in
+// the tree, so two chains share a middleware exactly where they share the router that added it, and
+// the same function added by two routers is two middleware.
+private data Wrap(scope: int, middleware: Middleware)
+
+// An endpoint with its chain of middleware as scopes, outermost first.
+private data Placed(endpoint: Endpoint, chain: Vector[Wrap])
+
+// A router at one place in the tree: the segments of its full prefix and the chain covering its
+// subtree, outermost first.
+private data Scope(segs: Vector[Seg], chain: Vector[Wrap])
+
+private val noWraps: Vector[Wrap] = Vector.empty[Wrap]()
+
 // A router with no routes, no middleware and nothing mounted.
 router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware](), Vector.empty[Mount]())
 
@@ -71,10 +85,11 @@ class Router(
   // The router with a route for `OPTIONS`.
   options(pattern: string, handler: Handler) -> Router = route("OPTIONS", pattern, handler)
 
-  // The router with `middleware` covering every route in its subtree: its own routes and those of
-  // every router mounted under it, whether declared before or after, and no route outside it. The
-  // middleware run in the order written, the first outermost, after any this router already has and
-  // inside any of the routers it is mounted in.
+  // The router with `middleware` covering every request in its subtree: its own routes and those of
+  // every router mounted under it, whether declared before or after, and every request under the
+  // prefix it is mounted at that no route answers, which the table answers `404` or `405` through
+  // it; and no request outside it. The middleware run in the order written, the first outermost,
+  // after any this router already has and inside any of the routers it is mounted in.
   use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts)
 
   // The router with `child` mounted under `prefix`: each of `child`'s routes is reached at `prefix`
@@ -88,9 +103,9 @@ class Router(
   // not a token or whose pattern does not begin with `/`, and every route under a mount whose prefix
   // is malformed, is left out; `compile` reports them.
   endpoints() -> Vector[Endpoint]
-    val found = Buffer[Endpoint]()
-    collect("", Vector.empty[Middleware](), found, Buffer[RouteError]())
-    found.toVector
+    val found = Buffer[Placed]()
+    collect("", noWraps, found, Buffer[Scope](), Buffer[RouteError]())
+    found.toVector.map(p -> p.endpoint)
 
   // The tree as one dispatch table, or every problem found in it. The table answers a request with
   // the route of its method that matches its path most specifically, wherever in the tree each was
@@ -107,18 +122,23 @@ class Router(
   // empty parameter name, a `*name` segment before a pattern's last, one name bound twice in one
   // full pattern (its mount prefixes included), a malformed mount prefix, a route declared twice,
   // and two routes of one method matching exactly the same paths. `errors` renders the `404` and
-  // `405` the table answers itself.
+  // `405` the table answers itself, each run through the middleware covering the request as a
+  // route's handler is: a `405` through the middleware every route matching the path shares, and a
+  // `404` through the middleware every router mounted at the most specific prefix the path reaches
+  // shares, that prefix found as a route's pattern is.
   compile(errors: ErrorPage = plainError) -> Result[RouteTable, Vector[RouteError]]
-    val found = Buffer[Endpoint]()
+    val found = Buffer[Placed]()
+    val scopes = Buffer[Scope]()
     val problems = Buffer[RouteError]()
-    collect("", Vector.empty[Middleware](), found, problems)
+    collect("", noWraps, found, scopes, problems)
     val leaves = Buffer[Leaf]()
     var seen = HashMap.empty[string, Leaf]()
-    for e in found
+    for p in found
+      val e = p.endpoint
       parsed(e.pattern) match
         Err(problem) -> problems.addOne(MalformedPattern(e.method, e.pattern, problem))
         Ok(segs) ->
-          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)))
+          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)), p.chain)
           val key = e.method + " " + segs.map(shapeOf).mkString("/")
           seen.get(key) match
             Some(first) -> problems.addOne(conflict(e.method, first.pattern, e.pattern))
@@ -126,22 +146,36 @@ class Router(
               seen = seen.updated(key, leaf)
               leaves.addOne(leaf)
     if !problems.isEmpty then return Err(problems.toVector)
-    Ok(RouteTable(built(leaves.toVector, 0), found.toVector, errors))
+    Ok(RouteTable(built(leaves.toVector, 0), reached(scopes.toVector, 0), found.toVector.map(p -> p.endpoint), errors))
 
   // Adds this router's routes under `prefix` to `found`, covered by `outer` and then its own
-  // middleware, and those of the routers mounted under it; adds the problems that leave a route or a
-  // mount out to `problems`.
-  private collect(prefix: string, outer: Vector[Middleware], found: Buffer[Endpoint], problems: Buffer[RouteError])
-    val chain = outer ++ wraps
+  // middleware, and those of the routers mounted under it; adds this router at `prefix` to `scopes`,
+  // and so each router mounted under it, numbering each by its place there; adds the problems that
+  // leave a route or a mount out to `problems`.
+  private collect(
+      prefix: string,
+      outer: Vector[Wrap],
+      found: Buffer[Placed],
+      scopes: Buffer[Scope],
+      problems: Buffer[RouteError]
+  )
+    val id = scopes.length
+    val chain = outer ++ wraps.map(m -> Wrap(id, m))
+    scopes.addOne(Scope(prefixSegs(prefix), chain))
+    val middleware = chain.map(w -> w.middleware)
     for d in declared
       val full = joined(prefix, d.pattern)
       if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
       else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
-      else found.addOne(Endpoint(d.method, full, d.handler, chain))
+      else found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware), chain))
     for m in mounts
       prefixProblem(m.prefix) match
         Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
-        None -> m.router.collect(if m.prefix == "/" then prefix else prefix + m.prefix, chain, found, problems)
+        None -> m.router.collect(if m.prefix == "/" then prefix else prefix + m.prefix, chain, found, scopes, problems)
+
+// The segments of a full mount prefix, none for the root.
+private prefixSegs(prefix: string) -> Vector[Seg] =
+  if prefix.isEmpty then Vector.empty[Seg]() else prefix.split("/").drop(1).map(segmentOf)
 
 // The problem naming two routes of `method` that match the same paths: the same route twice where
 // the patterns are the same text.
@@ -282,8 +316,15 @@ impl Display for RouteError
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
 
 // A compiled route: its method, full pattern and segments, its handler with its middleware applied,
-// and whether it binds any parameter.
-private data Leaf(method: string, pattern: string, segs: Vector[Seg], handler: Handler, binds: bool)
+// whether it binds any parameter, and the chain of middleware covering it as scopes.
+private data Leaf(
+    method: string,
+    pattern: string,
+    segs: Vector[Seg],
+    handler: Handler,
+    binds: bool,
+    chain: Vector[Wrap]
+)
 
 private val noParams: Vector[(string, string)] = Vector.empty[(string, string)]()
 
@@ -348,11 +389,11 @@ private find(node: Node, segments: Vector[string], at: int, method: string) -> O
         None -> ()
   node.rests.get(method)
 
-// Adds to `into` the method of every route under `node` matching `segments` from `at`.
-private gather(node: Node, segments: Vector[string], at: int, into: Buffer[string])
+// Adds to `into` every route under `node` matching `segments` from `at`, of any method.
+private gather(node: Node, segments: Vector[string], at: int, into: Buffer[Leaf])
   if at == segments.length
-    for (method, _) in node.ends
-      into.addOne(method)
+    for (_, leaf) in node.ends
+      into.addOne(leaf)
   else
     val segment = segments(at)
     node.literals.get(segment) match
@@ -362,8 +403,67 @@ private gather(node: Node, segments: Vector[string], at: int, into: Buffer[strin
       node.param match
         Some(child) -> gather(child, segments, at + 1, into)
         None -> ()
-  for (method, _) in node.rests
-    into.addOne(method)
+  for (_, leaf) in node.rests
+    into.addOne(leaf)
+
+// The methods of `matching` in alphabetical order, each once, `HEAD` among them wherever `GET` is.
+private allowed(matching: Vector[Leaf]) -> Vector[string]
+  val methods = matching.map(l -> l.method)
+  (if methods.contains("GET") && !methods.contains("HEAD") then methods :+ "HEAD" else methods).distinct.sorted
+
+// A node of the trie of mount prefixes, reached by the segments before it: the chain every router
+// mounted at exactly this prefix shares, where any is, and the children by literal segment and by
+// any parameter.
+private data Reach(shared: Option[Vector[Wrap]], literals: HashMap[string, Reach], param: Option[Reach])
+
+// The trie of `scopes`, whose prefix segments before `depth` are those leading to it.
+private reached(scopes: Vector[Scope], depth: int) -> Reach
+  val here = scopes.filter(s -> s.segs.length == depth)
+  val deeper = scopes.filter(s -> s.segs.length > depth)
+  val params = deeper.filter(s -> isParam(s.segs(depth)))
+  val literals = deeper.filter(s -> isLiteral(s.segs(depth))).groupBy(s -> literalText(s.segs(depth)))
+  Reach(
+    if here.isEmpty then None else Some(shared(here.map(s -> s.chain))),
+    HashMap.from(literals).mapValues(group -> reached(group, depth + 1)),
+    if params.isEmpty then None else Some(reached(params, depth + 1))
+  )
+
+// The chain under `node` of the most specific prefix `segments` from `at` reach, as `find` chooses
+// a route: a literal child tried first, then the parameter child, then the prefix ending here.
+private reach(node: Reach, segments: Vector[string], at: int) -> Option[Vector[Wrap]]
+  if at < segments.length
+    val segment = segments(at)
+    node.literals.get(segment) match
+      Some(child) ->
+        reach(child, segments, at + 1) match
+          Some(chain) -> return Some(chain)
+          None -> ()
+      None -> ()
+    if !segment.isEmpty
+      node.param match
+        Some(child) ->
+          reach(child, segments, at + 1) match
+            Some(chain) -> return Some(chain)
+            None -> ()
+        None -> ()
+  node.shared
+
+// The longest outer part every one of `chains` shares, compared by scope, never by function.
+private shared(chains: Vector[Vector[Wrap]]) -> Vector[Wrap]
+  var common = chains(0)
+  for chain in chains.drop(1)
+    common = common.take(agreeing(common, chain))
+  common
+
+// How many of the outermost middleware `a` and `b` share.
+private agreeing(a: Vector[Wrap], b: Vector[Wrap]) -> int
+  var n = 0
+  while n < a.length && n < b.length && a(n).scope == b(n).scope
+    n += 1
+  n
+
+// `inner` with `chain` applied, the first of it outermost.
+private covered(chain: Vector[Wrap], inner: Handler) -> Handler = chain.foldRight(inner, (w, h) -> w.middleware(h))
 
 // How a table answers a request.
 data Dispatch
@@ -378,7 +478,12 @@ data Dispatch
 
 // A compiled tree of routes: what `Router.compile` answers. Its `handle` is a `Handler`, given to
 // the engine's `serve` to answer every request by the tree; `endpoints` lists the routes it holds.
-class RouteTable(private val root: Node, val endpoints: Vector[Endpoint], private val errors: ErrorPage): Sendable
+class RouteTable(
+    private val root: Node,
+    private val prefixes: Reach,
+    val endpoints: Vector[Endpoint],
+    private val errors: ErrorPage
+): Sendable
   // How the table answers `request`, by its method and its decoded segments.
   dispatch(request: ServerRequest) -> Dispatch = dispatch(request.method, request.segments)
 
@@ -386,20 +491,31 @@ class RouteTable(private val root: Node, val endpoints: Vector[Endpoint], privat
   dispatch(method: string, segments: Vector[string]) -> Dispatch = chosen(method, segments) match
     Some(leaf) -> Matched(leaf.pattern, leaf.handler, leaf.bind(segments))
     None ->
-      val into = Buffer[string]()
-      gather(root, segments, 0, into)
-      if into.isEmpty then NotFound
-      else
-        if into.contains("GET") && !into.contains("HEAD") then into.addOne("HEAD")
-        MethodNotAllowed(into.toVector.distinct.sorted)
+      val matching = gathered(segments)
+      if matching.isEmpty then NotFound else MethodNotAllowed(allowed(matching))
 
   // The response to `request`: the matched route's, given the request with its parameters bound
-  // and its `route` the route's full pattern; otherwise `404`, or `405` with an `Allow` header,
-  // rendered by the table's error page.
-  handle(request: ServerRequest) -> Response = dispatch(request) match
-    Matched(pattern, handler, params) -> handler(request.routed(pattern, params))
-    MethodNotAllowed(allow) -> rendered(errors, 405).withHeader("Allow", allow.mkString(", "))
-    NotFound -> rendered(errors, 404)
+  // and its `route` the route's full pattern; otherwise `405` with an `Allow` header where routes of
+  // other methods match the path, run through the middleware all those routes share, or `404`, run
+  // through the middleware shared by the routers mounted at the most specific prefix the path
+  // reaches, each given the request as it came and rendered by the table's error page.
+  handle(request: ServerRequest) -> Response
+    val segments = request.segments
+    chosen(request.method, segments) match
+      Some(leaf) -> return leaf.handler(request.routed(leaf.pattern, leaf.bind(segments)))
+      None -> ()
+    val matching = gathered(segments)
+    if matching.isEmpty
+      val page = errors
+      return covered(reach(prefixes, segments, 0).getOrElse(noWraps), _ -> rendered(page, 404))(request)
+    val page = errors
+    val allow = allowed(matching).mkString(", ")
+    covered(shared(matching.map(l -> l.chain)), _ -> rendered(page, 405).withHeader("Allow", allow))(request)
+
+  private gathered(segments: Vector[string]) -> Vector[Leaf]
+    val into = Buffer[Leaf]()
+    gather(root, segments, 0, into)
+    into.toVector
 
   private chosen(method: string, segments: Vector[string]) -> Option[Leaf] = find(root, segments, 0, method) match
     Some(leaf) -> Some(leaf)

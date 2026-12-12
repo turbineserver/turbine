@@ -108,6 +108,14 @@ As a builder, the same router is
 
 Here `/admin/stats` runs `traced`, then `requireAdmin`, then `stats`; `/` runs `traced` and `home`.
 
+Middleware covers every request under its router's prefix, not only those a route answers: the
+table's `404` or `405` runs through the same chain, standing where a handler would, so the root's
+middleware sees every request. A `405` runs the middleware shared by every route matching the path;
+a `404` that of the router mounted at the most specific prefix the path reaches, and where several
+routers are mounted there, only what they share. Here `/nothing` answers `404` carrying
+`X-Traced`, and `/admin/nothing` runs `requireAdmin` too, answering `403` unless the request carries
+`X-Admin`, and `404` when it does.
+
 ### Compiling
 
 `compile()` walks the tree once into a `RouteTable`, a segment trie that answers each request
