@@ -2,7 +2,7 @@ module tests
 
 // What `compile` refuses: conflicts between routes, malformed patterns and mount prefixes, and bad
 // methods, every one reported at once and each naming the full patterns it concerns.
-import dev.avinlang.turbine.{
+import dev.turbineserver.turbine.{
   BadMethod, BadPrefix, DuplicateParameter, DuplicateRoute, EmptyParameterName, MalformedPattern, NoLeadingSlash,
   RestInPrefix, RestNotLast, router, RouteError, Router, SamePaths, TrailingSlash
 }

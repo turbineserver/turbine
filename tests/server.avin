@@ -3,7 +3,7 @@ module tests
 // A compiled table served by the engine's server on an ephemeral port, answering real requests.
 import avin.net.http
 import avin.net.http.Response
-import dev.avinlang.turbine.router
+import dev.turbineserver.turbine.router
 
 @test("the engine serves a compiled table: a match, its parameters and middleware, 404, 405 and HEAD")
 servesTable()

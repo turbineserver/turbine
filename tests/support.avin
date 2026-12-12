@@ -3,7 +3,7 @@ module tests
 // What the tests share: handlers that say who answered, a middleware that says it ran, and a way to
 // ask a compiled table for a response in one line.
 import avin.net.http.{Handler, Response, ServerRequest}
-import dev.avinlang.turbine.{Middleware, Router, RouteTable}
+import dev.turbineserver.turbine.{Middleware, Router, RouteTable}
 
 // A handler answering 200 with `name` followed by each parameter its route bound, `name a=1 b=2`.
 say(name: string) -> Handler = r -> Response.text(200, (Vector(name) ++ r.params.map((k, v) -> s"$k=$v")).mkString(" "))

@@ -1,4 +1,4 @@
-module dev.avinlang.turbine
+module dev.turbineserver.turbine
 
 // Routing. A `Router` is an immutable value: routes, the middleware that covers them, and other
 // routers mounted under prefixes, each method answering a new router and leaving the one it was

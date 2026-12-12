@@ -15,7 +15,7 @@ leaving the one it was called on as it was:
 ```avin
 import avin.net.http
 import avin.net.http.{Response, ServerRequest}
-import dev.avinlang.turbine.{Middleware, router}
+import dev.turbineserver.turbine.{Middleware, router}
 
 user(r: ServerRequest) -> Response = Response.text(200, s"user ${r.param("id")}")
 

@@ -3,7 +3,7 @@ module tests
 // Dispatch: patterns and what they bind, the conventions of the engine's router, specificity across
 // positions, routers and declaration orders, mounting, and immutability.
 import avin.net.http.{Response, ServerRequest}
-import dev.avinlang.turbine.{Dispatch, Matched, MethodNotAllowed, NotFound, router, Router, RouteTable}
+import dev.turbineserver.turbine.{Dispatch, Matched, MethodNotAllowed, NotFound, router, Router, RouteTable}
 
 // The answer to a `Dispatch`, its handler's body left out: `pattern a=1`, `405 GET, HEAD` or `404`.
 shown(d: Dispatch) -> string = d match

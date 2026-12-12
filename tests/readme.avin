@@ -4,7 +4,7 @@ module tests
 // and the middleware order of the admin router.
 import avin.net.http
 import avin.net.http.{Response, ServerRequest}
-import dev.avinlang.turbine.{Middleware, router}
+import dev.turbineserver.turbine.{Middleware, router}
 
 readmeUser(r: ServerRequest) -> Response = Response.text(200, s"user ${r.param("id")}")
 

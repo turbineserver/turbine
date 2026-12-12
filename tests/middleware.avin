@@ -3,7 +3,7 @@ module tests
 // Middleware: the order it runs in, the subtree it covers whatever order `use` is called in, a
 // middleware answering without its handler, and the chain an endpoint records.
 import avin.net.http.{Response, ServerRequest}
-import dev.avinlang.turbine.{Middleware, router}
+import dev.turbineserver.turbine.{Middleware, router}
 
 @test("middleware runs in the order written, the first outermost")
 middlewareOrder()
