@@ -1,0 +1,64 @@
+module tests
+
+// The README's typed-handler examples: the notes router with typed and raw routes, the route data
+// type, and the members router mounted under two parameterised prefixes.
+import avin.net.http.{Response, ServerRequest}
+import dev.turbineserver.turbine.{Bound, get, mount, PathRest, post, put, Query, RouteData, router}
+
+val readmeNotes = router
+  get("/health", () -> "ok")
+  get("/users/:id", (id: long) -> s"user $id")
+  get("/users/:id/posts/:post", (id: long, post: int) -> s"post $post of user $id")
+  post("/raw", r -> Response.text(201, r.text))
+
+data ReadmePage(page: int = 1, size: int = 20) derives Query
+
+data ReadmeRename(@Bound org: string, @Bound id: long, page: ReadmePage) derives RouteData
+
+val readmeRenames = router
+  put("/orgs/:org/users/:id", (r: ReadmeRename) -> s"${r.org} ${r.id} page ${r.page.page}")
+
+val readmeMembers = router
+  get("/:id", (id: long) -> s"member $id")
+  get("/:id/org", (m: ReadmeMembership) -> s"${m.id} of ${m.org}")
+
+data ReadmeMembership(@Bound org: string, @Bound id: long) derives RouteData
+
+val readmeOrgs = router
+  mount("/orgs/:org/members", readmeMembers)
+  mount("/teams/:org/members", readmeMembers)
+
+@test("the README's typed handlers: positions by type, a raw lambda beside them, a 400 for a bad value")
+readmeTyped()
+  val table = compiled(readmeNotes)
+  assertEq(got(table, "/health"), "200 ok")
+  assertEq(got(table, "/users/7"), "200 user 7")
+  assertEq(got(table, "/users/7/posts/2"), "200 post 2 of user 7")
+  assertEq(got(table, "/users/abc"), "400 the route parameter `id` is `abc`, which is not a long")
+  assertEq(table.handle(ServerRequest("POST", "/raw", [], "hi".utf8)).text, "hi")
+
+@test("the README's builder form takes the same typed handlers")
+readmeTypedBuilder()
+  val table = compiled(router().get("/users/:id", (id: long) -> s"user $id"))
+  assertEq(got(table, "/users/7"), "200 user 7")
+
+@test("the README's `PathRest` example reads the rest of the path")
+readmeRest()
+  val table = compiled(router().get("/files/*rest", (rest: PathRest) -> rest.text))
+  assertEq(got(table, "/files/a/b.txt"), "200 a/b.txt")
+
+@test("the README's route data type reads two route parameters and a query")
+readmeRouteData()
+  val table = compiled(readmeRenames)
+  assertEq(got(table, "PUT", "/orgs/acme/users/3?page=2"), "200 acme 3 page 2")
+
+@test("the README's members router means the same under both prefixes, and refuses a prefix without `org`")
+readmeMountPrefixes()
+  val table = compiled(readmeOrgs)
+  assertEq(got(table, "/orgs/acme/members/7"), "200 member 7")
+  assertEq(got(table, "/teams/acme/members/7"), "200 member 7")
+  assertEq(got(table, "/orgs/acme/members/7/org"), "200 7 of acme")
+  assertEq(
+    problemsOf(router().mount("/people", readmeMembers)),
+    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+  )

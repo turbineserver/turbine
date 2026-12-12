@@ -69,6 +69,81 @@ them: `:name` matches one segment that is not empty and binds it, a last segment
 rest of the path, and any other segment matches its own text. Segments are compared with their
 escapes decoded, and a trailing `/` is a segment of its own, so `/users/` is not `/users`.
 
+### Typed handlers
+
+Beside a raw `Handler`, every verb takes a function of up to three parameters whose types say what
+each is read from. A path parameter's type (`long`, `int`, `string`, `bool`, `real`, `Uuid`) reads
+the next parameter of the route's pattern, **by position**; the result is answered as its type's
+`Reply` says:
+
+```avin
+import avin.net.http.Response
+import dev.turbineserver.turbine.{get, post, router}
+
+val notes = router
+  get("/health", () -> "ok")
+  get("/users/:id", (id: long) -> s"user $id")
+  get("/users/:id/posts/:post", (id: long, post: int) -> s"post $post of user $id")
+  post("/raw", r -> Response.text(201, r.text))
+```
+
+The parameter types are always written: a lambda whose types are written chooses the typed form, and
+a lambda without them or a `Handler` value chooses the raw one, so both sit side by side on one
+router. The builder form takes the same handlers: `router().get("/users/:id", (id: long) -> …)`.
+
+Other inputs take no position:
+
+- `ServerRequest` is the whole request, as a raw handler has it. A handler taking the request
+  alone is the raw form, and answers a `Response`.
+- `PathRest` reads a last `*name` parameter: `get("/files/*rest", (rest: PathRest) -> rest.text)`.
+- A type that `derives Query` reads its fields from the query string by name, a field the query does
+  not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`.
+- A body input reads the body. Core has no body codec of its own: an add-on supplies one by
+  implementing `Input` with the source `FromBody`, decoding `r.body` or answering the response a
+  client gets where it cannot (`400`, `415`).
+
+**Route data.** Instead of positions, one data type can gather what a route reads, a field marked
+`@Bound` reading the route parameter of its own name, and every other field read as its type says:
+
+```avin
+data Rename(@Bound org: string, @Bound id: long, page: Page) derives RouteData
+
+val renames = router
+  put("/orgs/:org/users/:id", (r: Rename) -> s"${r.org} ${r.id} page ${r.page.page}")
+```
+
+**Replies.** A `Response` answers as it is, a `string` is `200` with it as plain text, `unit` is
+`204`, an `Option` is its value's reply or `404`, and a `Result[T, E]` whose sides are both replies
+answers with whichever it holds, so an error type with its own `Reply` carries its own status.
+
+**Errors.** A handler that does not fit its pattern is a `RouteError` from `compile`, before the
+router serves: more path inputs than the pattern binds, a parameter no input reads, a single-segment
+type at a `*name` parameter or `PathRest` at a `:name` one, a route data field naming a parameter the
+route does not bind, a path field without `@Bound` or a `@Bound` field not read from the path. A
+value that does not read as its type is answered `400` naming it at request time, never a trap:
+``the route parameter `id` is `abc`, which is not a long``.
+
+**Mount prefixes.** Positions count only the parameters of the route's own pattern, as written in
+the router that declares it. A parameter bound by the prefix the router is mounted under takes no
+position; it is reached by name, through a route data field. So a router means the same wherever it
+is mounted:
+
+```avin
+val members = router
+  get("/:id", (id: long) -> s"member $id")
+  get("/:id/org", (m: Membership) -> s"${m.id} of ${m.org}")
+
+data Membership(@Bound org: string, @Bound id: long) derives RouteData
+
+val orgs = router
+  mount("/orgs/:org/members", members)
+  mount("/teams/:org/members", members)
+```
+
+Here `/orgs/acme/members/7` answers `member 7`: `id` is the first parameter of `members`' own
+pattern, and `:org` is not counted. Mounting `members` under a prefix that binds no `org` is a
+`RouteError`, since its second route reads `org` by name.
+
 ### Specificity, not declaration order
 
 A request is answered by the route of its method whose pattern matches its path most specifically,

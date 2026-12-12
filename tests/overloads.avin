@@ -1,0 +1,67 @@
+module tests
+
+// How the language chooses between a raw handler overload and generic typed ones beside it, in the
+// two shapes turbine declares them: methods of a class, and top-level functions taking a given. A
+// lambda whose parameter types are written chooses the typed overload of its arity; a lambda without
+// them, and a function value, choose the raw one.
+
+import avin.net.http.{Handler, Response, ServerRequest}
+
+private trait ProbeIn
+  static name() -> string
+
+impl ProbeIn for long
+  static name() -> string = "long"
+
+impl ProbeIn for string
+  static name() -> string = "string"
+
+private class Probe
+  pick(pattern: string, h: Handler) -> string = "raw"
+  pick[O](pattern: string, h: () -> O) -> string = "typed 0"
+  pick[A: ProbeIn, O](pattern: string, h: (A) -> O) -> string = s"typed 1 ${A.name()}"
+  pick[A: ProbeIn, B: ProbeIn, O](pattern: string, h: (A, B) -> O) -> string = s"typed 2 ${A.name()} ${B.name()}"
+
+private class ProbeBlock(var seen: Vector[string])
+
+private picked(pattern: string, h: Handler, using b: ProbeBlock) = b.seen = b.seen :+ "raw"
+
+private picked[O](pattern: string, h: () -> O, using b: ProbeBlock) = b.seen = b.seen :+ "typed 0"
+
+private picked[A: ProbeIn, O](pattern: string, h: (A) -> O, using b: ProbeBlock) =
+  b.seen = b.seen :+ s"typed 1 ${A.name()}"
+
+private picked[A: ProbeIn, B: ProbeIn, O](pattern: string, h: (A, B) -> O, using b: ProbeBlock) =
+  b.seen = b.seen :+ s"typed 2 ${A.name()} ${B.name()}"
+
+private probing(body: (using ProbeBlock) -> unit) -> Vector[string]
+  given b = ProbeBlock(Vector.empty[string]())
+  body()
+  b.seen
+
+@test(
+  "a method call chooses the raw overload for an untyped lambda or a handler value, and a typed one for written types"
+)
+methodChoice()
+  val raw: Handler = r -> Response.text(200, r.path)
+  val p = Probe()
+  assertEq(p.pick("/a", r -> Response.text(200, r.path)), "raw")
+  assertEq(p.pick("/a", raw), "raw")
+  assertEq(p.pick("/a", (r: ServerRequest) -> Response.text(200, r.path)), "raw")
+  assertEq(p.pick("/a", () -> "x"), "typed 0")
+  assertEq(p.pick("/a/:id", (id: long) -> s"$id"), "typed 1 long")
+  assertEq(p.pick("/a/:id", (id: string) -> id), "typed 1 string")
+  assertEq(p.pick("/a/:id/:n", (id: string, n: long) -> s"$id $n"), "typed 2 string long")
+
+@test(
+  "a block's verbs choose the raw overload for an untyped lambda or a handler value, and a typed one for written types"
+)
+blockChoice()
+  val raw: Handler = r -> Response.text(200, r.path)
+  val seen = probing
+    picked("/a", r -> Response.text(200, r.path))
+    picked("/a", raw)
+    picked("/a", () -> "x")
+    picked("/a/:id", (id: long) -> s"$id")
+    picked("/a/:id/:n", (id: string, n: long) -> s"$id $n")
+  assertEq(seen, Vector("raw", "raw", "typed 0", "typed 1 long", "typed 2 string long"))

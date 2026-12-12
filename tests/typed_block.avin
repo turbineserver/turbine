@@ -1,0 +1,137 @@
+module tests
+
+// Typed handlers through the block form, and how positions count under a mount: only the
+// parameters of a route's own pattern are positional, and a parameter its mount prefix binds is
+// reached by name, so a router means the same wherever it is mounted.
+
+import avin.net.http.{Handler, Response, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  delete, get, head, options, patch, post, put, router, Router, scope, use
+}
+
+@test("a block's verbs take typed handlers of no parameter, one, two and three")
+blockArities()
+  val api = router
+    get("/hello", () -> "hello")
+    get("/users/:id", (id: long) -> s"user $id")
+    get("/users/:id/posts/:post", (id: long, post: int) -> s"user $id post $post")
+    get("/a/:x/:y/:z", (x: string, y: int, z: long) -> s"$x ${y + 1} ${z * 2}")
+  val table = compiled(api)
+  assertEq(got(table, "/hello"), "200 hello")
+  assertEq(got(table, "/users/7"), "200 user 7")
+  assertEq(got(table, "/users/7/posts/3"), "200 user 7 post 3")
+  assertEq(got(table, "/a/q/1/21"), "200 q 2 42")
+
+@test("every verb of a block takes a typed handler")
+blockEveryVerb()
+  val api = router
+    get("/r/:n", (n: int) -> s"get $n")
+    post("/r/:n", (n: int) -> s"post $n")
+    put("/r/:n", (n: int) -> s"put $n")
+    patch("/r/:n", (n: int) -> s"patch $n")
+    delete("/r/:n", (n: int) -> s"delete $n")
+    head("/r/:n", (n: int) -> s"head $n")
+    options("/r/:n", (n: int) -> s"options $n")
+    post("/p0", () -> "p0")
+    put("/p2/:a/:b", (a: int, b: int) -> s"${a + b}")
+    patch("/p3/:a/:b/:c", (a: int, b: int, c: int) -> s"${a + b + c}")
+  val table = compiled(api)
+  for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    assertEq(got(table, method, "/r/4"), s"200 ${method.toLower} 4")
+  assertEq(got(table, "POST", "/p0"), "200 p0")
+  assertEq(got(table, "PUT", "/p2/1/2"), "200 3")
+  assertEq(got(table, "PATCH", "/p3/1/2/3"), "200 6")
+
+@test("a block holds raw and typed handlers side by side")
+blockRawBesideTyped()
+  val raw: Handler = r -> Response.text(200, s"raw ${r.path}")
+  val api = router
+    get("/value", raw)
+    get("/lambda/:id", r -> Response.text(200, s"lambda ${r.param("id")}"))
+    get("/typed/:id", (id: long) -> s"typed $id")
+    get("/request", (r: ServerRequest) -> Response.text(201, r.path))
+    get("/say/:id", say("say"))
+  val table = compiled(api)
+  assertEq(got(table, "/value"), "200 raw /value")
+  assertEq(got(table, "/lambda/x"), "200 lambda x")
+  assertEq(got(table, "/typed/3"), "200 typed 3")
+  assertEq(got(table, "/request"), "201 /request")
+  assertEq(got(table, "/say/3"), "200 say id=3")
+
+@test("a block's typed handler that does not fit its pattern is the builder's error, decode failures its 400")
+blockMismatch()
+  val bad = router
+    get("/users/:id", () -> "x")
+  assertEq(
+    problemsOf(bad),
+    "the route GET `/users/:id` does not fit its handler: its handler does not read the parameter `id`"
+  )
+  val good = router
+    get("/users/:id", (id: long) -> s"user $id")
+  val table = compiled(good)
+  assertEq(got(table, "/users/x"), "400 the route parameter `id` is `x`, which is not a long")
+
+@test("a block's middleware wraps its typed routes, and a scope's only the scope's")
+blockMiddleware()
+  val api = router
+    use(tag("outer"))
+    get("/users/:id", (id: long) -> s"user $id")
+    scope("/admin")
+      use(tag("admin"))
+      get("/stats/:day", (day: int) -> s"stats $day")
+  val table = compiled(api)
+  assertEq(got(table, "/users/1"), "200 outer(user 1)")
+  assertEq(got(table, "/admin/stats/5"), "200 outer(admin(stats 5))")
+
+// The child router the mount tests share: its own pattern binds `id` at position one.
+private users() -> Router = router
+  get("/:id", (id: string) -> s"user $id")
+  get("/:id/org", (u: OrgUser) -> s"${u.org} ${u.id}")
+
+@test("under a parameterised prefix, a child's handler reads its own first parameter at position one")
+mountedOwnPosition()
+  val table = compiled(router().mount("/orgs/:org/users", users()))
+  assertEq(got(table, "/orgs/acme/users/7"), "200 user 7")
+
+@test("a parameter the mount prefix binds is reached by name through a route data type")
+mountedByName()
+  val table = compiled(router().mount("/orgs/:org/users", users()))
+  assertEq(got(table, "/orgs/acme/users/7/org"), "200 acme 7")
+  assertEq(got(table, "/orgs/acme/users/x/org"), "400 the route parameter `id` is `x`, which is not a long")
+
+@test("one router mounted under two prefixes behaves the same under each")
+typedMountedTwice()
+  val child = users()
+  val table = compiled(router().mount("/orgs/:org/users", child).mount("/teams/:org/members", child))
+  assertEq(got(table, "/orgs/acme/users/7"), "200 user 7")
+  assertEq(got(table, "/teams/acme/members/7"), "200 user 7")
+  assertEq(got(table, "/orgs/a/users/7/org"), "200 a 7")
+  assertEq(got(table, "/teams/b/members/7/org"), "200 b 7")
+
+@test(
+  "a prefix parameter never fills a position: a child handler taking two path inputs for one own parameter is refused"
+)
+mountedNoExtraPosition()
+  val child = router().get("/:id", (org: string, id: string) -> s"$org $id")
+  assertEq(
+    problemsOf(router().mount("/orgs/:org", child)),
+    "the route GET `/orgs/:org/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path"
+  )
+
+@test("a child reading a prefix parameter by name is refused where it is mounted under a prefix without it")
+mountedWithoutName()
+  assertEq(
+    problemsOf(router().mount("/people", users())),
+    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+  )
+
+@test("a scope with a parameterised prefix counts positions as a mount does")
+scopedPositions()
+  val api = router
+    scope("/orgs/:org")
+      get("/users/:id", (id: long) -> s"user $id")
+      get("/users/:id/org", (u: OrgUser) -> s"${u.org} ${u.id}")
+  val table = compiled(api)
+  assertEq(got(table, "/orgs/acme/users/4"), "200 user 4")
+  assertEq(got(table, "/orgs/acme/users/4/org"), "200 acme 4")

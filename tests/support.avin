@@ -30,3 +30,14 @@ got(table: RouteTable, method: string, target: string) -> string
 
 // As `got` for `GET`.
 got(table: RouteTable, target: string) -> string = got(table, "GET", target)
+
+// The status and body `table` answers a request of `method` for `target` carrying `body` of
+// `contentType`.
+sent(table: RouteTable, method: string, target: string, contentType: string, body: string) -> string
+  val response = table.handle(ServerRequest(method, target, [("Content-Type", contentType)], body.utf8))
+  s"${response.status} ${response.text.trim}"
+
+// The messages of the problems `r` does not compile for, joined by `; `, or `compiles`.
+problemsOf(r: Router) -> string = r.compile() match
+  Ok(_) -> "compiles"
+  Err(problems) -> problems.map(p -> p.message).mkString("; ")

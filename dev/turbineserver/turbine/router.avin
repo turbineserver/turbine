@@ -21,8 +21,9 @@ import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, Se
 // place, calling the one it was given or answering without it.
 type Middleware = @sendable (Handler) -> Handler
 
-// A route as a router declares it, its pattern relative to wherever the router is mounted.
-private data Declared(method: string, pattern: string, handler: Handler)
+// A route as a router declares it, its pattern relative to wherever the router is mounted, and for a
+// typed handler what it reads, which `compile` checks against the pattern.
+private data Declared(method: string, pattern: string, handler: Handler, reads: Option[Reads])
 
 // A router mounted under `prefix`.
 private data Mount(prefix: string, router: Router)
@@ -62,7 +63,11 @@ class Router(
   // The router with a route for `method`, a token such as `GET`, answering requests whose path
   // matches `pattern`, which begins with `/`.
   route(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, handler, None), wraps, mounts)
+
+  // The router with a route for `method` answered by a typed handler.
+  private typedRoute(method: string, pattern: string, t: Typed) -> Router =
+    Router(declared :+ Declared(method, pattern, t.handler, Some(t.reads)), wraps, mounts)
 
   // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
   get(pattern: string, handler: Handler) -> Router = route("GET", pattern, handler)
@@ -84,6 +89,67 @@ class Router(
 
   // The router with a route for `OPTIONS`.
   options(pattern: string, handler: Handler) -> Router = route("OPTIONS", pattern, handler)
+
+  // Each verb also takes a typed handler of no parameter, one, two or three, the router answering
+  // with a route of that verb whose handler reads each parameter as its type's `Input` says and
+  // answers its result as its `Reply` says. A lambda whose parameter types are written chooses these;
+  // a `Handler` value and a lambda without written types choose the raw verb above.
+  get[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("GET", pattern, typed(pattern, h))
+  get[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("GET", pattern, typed(pattern, h))
+  get[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("GET", pattern, typed(pattern, h))
+  get[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("GET", pattern, typed(pattern, h))
+
+  post[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("POST", pattern, typed(pattern, h))
+  post[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("POST", pattern, typed(pattern, h))
+  post[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("POST", pattern, typed(pattern, h))
+  post[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("POST", pattern, typed(pattern, h))
+
+  put[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("PUT", pattern, typed(pattern, h))
+  put[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("PUT", pattern, typed(pattern, h))
+  put[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("PUT", pattern, typed(pattern, h))
+  put[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("PUT", pattern, typed(pattern, h))
+
+  patch[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("PATCH", pattern, typed(pattern, h))
+  patch[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("PATCH", pattern, typed(pattern, h))
+  patch[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("PATCH", pattern, typed(pattern, h))
+  patch[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("PATCH", pattern, typed(pattern, h))
+
+  delete[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("DELETE", pattern, typed(pattern, h))
+  delete[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("DELETE", pattern, typed(pattern, h))
+  delete[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("DELETE", pattern, typed(pattern, h))
+  delete[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("DELETE", pattern, typed(pattern, h))
+
+  head[O: Reply](pattern: string, @sendable h: () -> O) -> Router = typedRoute("HEAD", pattern, typed(pattern, h))
+  head[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("HEAD", pattern, typed(pattern, h))
+  head[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("HEAD", pattern, typed(pattern, h))
+  head[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("HEAD", pattern, typed(pattern, h))
+
+  options[O: Reply](pattern: string, @sendable h: () -> O) -> Router =
+    typedRoute("OPTIONS", pattern, typed(pattern, h))
+  options[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Router =
+    typedRoute("OPTIONS", pattern, typed(pattern, h))
+  options[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Router =
+    typedRoute("OPTIONS", pattern, typed(pattern, h))
+  options[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Router =
+    typedRoute("OPTIONS", pattern, typed(pattern, h))
 
   // The router with `middleware` covering every request in its subtree: its own routes and those of
   // every router mounted under it, whether declared before or after, and every request under the
@@ -121,9 +187,10 @@ class Router(
   // The problems are: a method that is not a token, a pattern that does not begin with `/`, an
   // empty parameter name, a `*name` segment before a pattern's last, one name bound twice in one
   // full pattern (its mount prefixes included), a malformed mount prefix, a route declared twice,
-  // and two routes of one method matching exactly the same paths. `errors` renders the `404` and
-  // `405` the table answers itself, each run through the middleware covering the request as a
-  // route's handler is: a `405` through the middleware every route matching the path shares, and a
+  // two routes of one method matching exactly the same paths, and a typed handler that does not fit
+  // its route's pattern (`HandlerProblem` says how). `errors` renders the `404` and `405` the table
+  // answers itself, each run through the middleware covering the request as a route's handler is: a
+  // `405` through the middleware every route matching the path shares, and a
   // `404` through the middleware every router mounted at the most specific prefix the path reaches
   // shares, that prefix found as a route's pattern is.
   compile(errors: ErrorPage = plainError) -> Result[RouteTable, Vector[RouteError]]
@@ -167,7 +234,11 @@ class Router(
       val full = joined(prefix, d.pattern)
       if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
       else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
-      else found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware), chain))
+      else
+        d.reads.flatMap(reads -> misfit(d.pattern, full, reads)) match
+          Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
+          None -> ()
+        found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware), chain))
     for m in mounts
       prefixProblem(m.prefix) match
         Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
@@ -303,6 +374,8 @@ data RouteError
   // Two routes of `method` match exactly the same paths, their patterns differing only in the names
   // they bind.
   SamePaths(method: string, first: string, second: string)
+  // The typed handler of the route of `method` and `pattern` does not fit the pattern.
+  HandlerMismatch(method: string, pattern: string, problem: HandlerProblem)
 
 impl Error for RouteError
   message -> string = self match
@@ -311,6 +384,7 @@ impl Error for RouteError
     BadPrefix(at, prefix, problem) -> s"the mount prefix `$prefix` under `$at` is malformed: $problem"
     DuplicateRoute(method, pattern) -> s"the route $method `$pattern` is declared more than once"
     SamePaths(method, first, second) -> s"the routes $method `$first` and $method `$second` match the same paths"
+    HandlerMismatch(method, pattern, problem) -> s"the route $method `$pattern` does not fit its handler: $problem"
 
 impl Display for RouteError
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)

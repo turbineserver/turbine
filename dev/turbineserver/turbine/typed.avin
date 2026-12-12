@@ -1,0 +1,328 @@
+module dev.turbineserver.turbine
+
+// Typed handlers. Beside a raw `Handler`, every verb of a router takes a function of up to three
+// parameters whose types say what each parameter is read from, and whose result type says how it is
+// answered:
+//
+//   get("/users/:id/posts/:post", (id: long, post: int) -> s"user $id post $post")
+//
+// A parameter's type reads it through `Input`. A path input (`long`, `int`, `string`, `bool`,
+// `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's own
+// pattern, by position; any other input reads the rest of the request: a `Query` type the query
+// string, a `RouteData` type every field of one value, the raw `ServerRequest` the whole request, and
+// a body input, which an add-on supplies, the body. The result answers through `Reply`.
+//
+// A handler that does not fit its route's pattern is a `RouteError` of `compile`, never a surprise
+// at request time; a value that does not read as its type answers `400` naming it.
+//
+// Positions count only the parameters of the route's own pattern, as written in the router that
+// declares it. A parameter bound by the prefix a router is mounted under is reached by name, through
+// a `RouteData` field, so a router means the same wherever it is mounted.
+
+import avin.net.http.{FromParam, Handler, Invalid, Missing, ParamError, Response, ServerRequest}
+import avin.uuid.Uuid
+
+// What an input is read from.
+data Source
+  // The next `:name` parameter of the route's own pattern.
+  FromSegment
+  // The route's own `*name` parameter, the next by position.
+  FromRest
+  // The request's body.
+  FromBody
+  // Any other part of the request, or several parts of it.
+  FromRequest
+
+// A type a typed handler's parameter may have: what it is read from and how it is read. `read` is
+// given the request and, for an input read from the path, the name of the pattern parameter it
+// stands at; other inputs are given the empty name and pass it by. An input that reads route
+// parameters by name says which in `named`, each with what it reads it as, so `compile` checks them
+// against the route's pattern; `problems` says what keeps the type from being read at all.
+//
+// A body input is the extension point for add-ons: a type whose `source` is `FromBody` and whose
+// `read` decodes `r.body`, answering the response a client gets where it cannot (`400`, `415`).
+trait Input
+  static source() -> Source
+  static read(r: ServerRequest, param: string) -> Result[Self, Response]
+  static named() -> Vector[(string, Source)] = Vector.empty[(string, Source)]()
+  static problems() -> Vector[HandlerProblem] = Vector.empty[HandlerProblem]()
+
+// The route parameter `name` read as a `T`, or a `400` naming it.
+private pathValue[T: FromParam](r: ServerRequest, name: string) -> Result[T, Response] =
+  r.params.find(p -> p.0 == name) match
+    Some((_, text)) -> T.parse(text) match
+      Some(v) -> Ok(v)
+      None -> Err(Invalid("route parameter", name, text, T.kind()).toResponse())
+    None -> Err(Missing("route parameter", name).toResponse())
+
+impl Input for string
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[string, Response] = pathValue[string](r, param)
+
+impl Input for int
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[int, Response] = pathValue[int](r, param)
+
+impl Input for long
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[long, Response] = pathValue[long](r, param)
+
+impl Input for real
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[real, Response] = pathValue[real](r, param)
+
+impl Input for bool
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[bool, Response] = pathValue[bool](r, param)
+
+impl Input for Uuid
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[Uuid, Response] = pathValue[Uuid](r, param)
+
+// The whole request, as a raw handler has it.
+impl Input for ServerRequest
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[ServerRequest, Response] = Ok(r)
+
+// What a `*name` parameter matched: the rest of the path, its segments joined by `/`, empty where it
+// matched none.
+data PathRest(text: string)
+
+impl PathRest
+  // The segments matched, none where the parameter matched nothing.
+  segments -> Vector[string] = if text.isEmpty then Vector.empty[string]() else text.split("/")
+
+impl Input for PathRest
+  static source() -> Source = FromRest
+  static read(r: ServerRequest, param: string) -> Result[PathRest, Response] =
+    pathValue[string](r, param).map(t -> PathRest(t))
+
+// A type read from the query string: one field per query parameter of the field's name, each read
+// as its type's `FromParam` says. A field the query does not give takes its default, and is a `400`
+// without one; a value that does not read as its field's type is a `400` naming it.
+trait Query: Input
+
+derive Query for T
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[T, Response] =
+    T.build(QueryReader(r.queryParams, 0)).mapErr(e -> e.toResponse())
+
+// Supplies a `Query` type's fields from a query's parameters, in the order the fields are declared;
+// `Query`'s template builds with it.
+class QueryReader(private val given: Vector[(string, string)], private var at: int): ShapeBuilder[ParamError]
+  override variant(t: TypeShape) -> Result[int, ParamError] = Ok(0)
+
+  override next(v: VariantShape) -> Result[Option[int], ParamError]
+    while at < v.fieldCount
+      val i = at
+      at += 1
+      if given.exists(p -> p.0 == v.fields(i).name) then return Ok(Some(i))
+    Ok(None)
+
+  override duplicate(f: FieldShape) -> ParamError = Invalid("query parameter", f.name, "", "given once")
+
+  field[F: FromParam](f: FieldShape) -> Result[F, ParamError]
+    val text = given.find(p -> p.0 == f.name).get.1
+    F.parse(text) match
+      Some(v) -> Ok(v)
+      None -> Err(Invalid("query parameter", f.name, text, F.kind()))
+
+  missing[F: FromParam](f: FieldShape) -> Result[F, ParamError] = Err(Missing("query parameter", f.name))
+
+// Marks a `RouteData` field read from the route parameter of the field's name.
+object Bound: Annotation
+
+// A route's data input: one value holding what a handler reads, each field read as its type's
+// `Input` says. A field marked `@Bound` reads the route parameter of its name, which may be one of
+// the route's own parameters or one bound by a prefix the router is mounted under; a field read from
+// the path must be marked, and a marked field must be read from the path.
+trait RouteData: Input
+
+derive RouteData for T
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[T, Response] = T.build(FieldReader(r, 0))
+  static named() -> Vector[(string, Source)] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector())).named
+  static problems() -> Vector[HandlerProblem] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector())).problems
+
+// Supplies a `RouteData` type's fields from a request, each read as its type's `Input` says;
+// `RouteData`'s template builds with it.
+class FieldReader(private val r: ServerRequest, private var at: int): ShapeBuilder[Response]
+  override variant(t: TypeShape) -> Result[int, Response] = Ok(0)
+
+  override next(v: VariantShape) -> Result[Option[int], Response]
+    if at >= v.fieldCount then return Ok(None)
+    at += 1
+    Ok(Some(at - 1))
+
+  override duplicate(f: FieldShape) -> Response = Response.text(500, s"the field `${f.name}` is read twice\n")
+
+  field[F: Input](f: FieldShape) -> Result[F, Response] = F.read(r, if f.has(Bound) then f.name else "")
+
+  missing[F: Input](f: FieldShape) -> Result[F, Response] =
+    Err(Response.text(500, s"the field `${f.name}` is not read\n"))
+
+// What a `RouteData` type reads by name and what is wrong with its fields, gathered field by field;
+// `RouteData`'s template walks with it.
+class FieldCheck(
+    private val owner: string,
+    val named: Vector[(string, Source)],
+    val problems: Vector[HandlerProblem]
+): ShapeTypeVisitor
+  override variant(v: VariantShape) -> FieldCheck = self
+
+  field[F: Input](f: FieldShape) -> FieldCheck
+    val fromPath = F.source() == FromSegment || F.source() == FromRest
+    if f.has(Bound) && !fromPath then FieldCheck(owner, named, problems :+ BoundNotFromPath(owner, f.name))
+    else if f.has(Bound) then FieldCheck(owner, named :+ (f.name, F.source()), problems)
+    else if fromPath then FieldCheck(owner, named, problems :+ UnmarkedPathField(owner, f.name))
+    else FieldCheck(owner, named ++ F.named(), problems ++ F.problems())
+
+// A value a typed handler may answer, and the response it is.
+trait Reply
+  toReply() -> Response
+
+impl Reply for Response
+  toReply() -> Response = self
+
+// `200` with the text as a plain-text body.
+impl Reply for string
+  toReply() -> Response = Response.text(200, self)
+
+// `204` with no body.
+impl Reply for unit
+  toReply() -> Response = Response(204, "No Content", Vector.empty[(string, string)](), Array.empty[byte]())
+
+// The value's reply, or `404` where there is none.
+impl[T: Reply] Reply for Option[T]
+  toReply() -> Response = self match
+    Some(v) -> v.toReply()
+    None -> Response.text(404, "Not Found\n")
+
+// Either side's own reply, an error's status among it.
+impl[T: Reply, E: Reply] Reply for Result[T, E]
+  toReply() -> Response = self match
+    Ok(v) -> v.toReply()
+    Err(e) -> e.toReply()
+
+// Why a typed handler does not fit its route, a problem `compile` reports as `HandlerMismatch`.
+data HandlerProblem
+  // The handler takes more inputs from the path than the route's own pattern binds.
+  TooManyPathInputs(binds: int, takes: int)
+  // The handler reads none of its inputs from the route's parameter `name`.
+  UnreadParameter(name: string)
+  // A single-segment input stands at the route's `*name` parameter, which only `PathRest` reads.
+  SegmentForRest(name: string)
+  // A `PathRest` input stands at the route's `:name` parameter.
+  RestForSegment(name: string)
+  // The handler reads by name the parameter `name`, which the route's full pattern does not bind.
+  UnknownParameter(name: string)
+  // The field `field` of the route data type `owner` is read from the path without `@Bound`.
+  UnmarkedPathField(owner: string, field: string)
+  // The field `field` of the route data type `owner` is marked `@Bound` but is not read from the path.
+  BoundNotFromPath(owner: string, field: string)
+
+impl HandlerProblem
+  // A phrase saying what is wrong.
+  message -> string = self match
+    TooManyPathInputs(binds, takes) -> s"its pattern binds $binds parameters and its handler takes $takes from the path"
+    UnreadParameter(name) -> s"its handler does not read the parameter `$name`"
+    SegmentForRest(name) -> s"its handler reads `*$name` as one segment; a `*` parameter is read as `PathRest`"
+    RestForSegment(name) -> s"its handler reads `:$name` as `PathRest`, which reads only a `*` parameter"
+    UnknownParameter(name) -> s"its handler reads the parameter `$name`, which the route does not bind"
+    UnmarkedPathField(
+      owner,
+      field
+    ) -> s"the field `$field` of `$owner` is read from the path but is not marked `@Bound`"
+    BoundNotFromPath(owner, field) -> s"the field `$field` of `$owner` is marked `@Bound` but is not read from the path"
+
+impl Display for HandlerProblem
+  display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
+
+// What a typed handler reads: each parameter's source in order, the route parameters it reads by name
+// with what it reads them as, and what is wrong with its input types.
+private data Reads(sources: Vector[Source], named: Vector[(string, Source)], problems: Vector[HandlerProblem])
+
+// A typed function made into a handler for one pattern, with what it reads.
+private data Typed(handler: Handler, reads: Reads)
+
+private isPositional(s: Source) -> bool = s == FromSegment || s == FromRest
+
+// The names of the parameters `pattern` binds itself, in order; none where it is malformed.
+private ownNames(pattern: string) -> Vector[string] = parsed(pattern) match
+  Ok(segs) -> segs.flatMap(s -> boundName(s).toVector)
+  Err(_) -> Vector.empty[string]()
+
+// For each input of `sources`, the name of the pattern parameter it reads: the next of `pattern`'s
+// own parameters for a path input, the empty name for any other and past the pattern's last.
+private slots(pattern: string, sources: Vector[Source]) -> Vector[string]
+  val names = ownNames(pattern)
+  var next = 0
+  val out = Buffer[string]()
+  for s in sources
+    if isPositional(s)
+      out.addOne(if next < names.length then names(next) else "")
+      next += 1
+    else out.addOne("")
+  out.toVector
+
+private reads1[A: Input]() -> Reads = Reads(Vector(A.source()), A.named(), A.problems())
+
+private typed[O: Reply](pattern: string, @sendable h: () -> O) -> Typed =
+  Typed(
+    _ -> h().toReply(),
+    Reads(Vector.empty[Source](), Vector.empty[(string, Source)](), Vector.empty[HandlerProblem]())
+  )
+
+private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typed
+  val at = slots(pattern, Vector(A.source()))
+  Typed(r -> A.read(r, at(0)).map(a -> h(a)).toReply(), reads1[A]())
+
+private typed[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Typed
+  val at = slots(pattern, Vector(A.source(), B.source()))
+  val ra = reads1[A]()
+  val rb = reads1[B]()
+  Typed(
+    r -> A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).map(b -> h(a, b))).toReply(),
+    Reads(ra.sources ++ rb.sources, ra.named ++ rb.named, ra.problems ++ rb.problems)
+  )
+
+private typed[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Typed
+  val at = slots(pattern, Vector(A.source(), B.source(), C.source()))
+  val ra = reads1[A]()
+  val rb = reads1[B]()
+  val rc = reads1[C]()
+  Typed(
+    r -> A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> C.read(r, at(2)).map(c -> h(a, b, c)))).toReply(),
+    Reads(
+      ra.sources ++ rb.sources ++ rc.sources,
+      ra.named ++ rb.named ++ rc.named,
+      ra.problems ++ rb.problems ++ rc.problems
+    )
+  )
+
+// The first thing keeping a handler that reads `reads` from fitting a route whose own pattern is
+// `own` and whose full pattern, its mount prefixes included, is `full`; `None` where it fits or
+// either pattern is malformed, which `compile` reports on its own.
+private misfit(own: string, full: string, reads: Reads) -> Option[HandlerProblem]
+  if reads.problems.nonEmpty then return Some(reads.problems(0))
+  val ownSegs = parsed(own) match
+    Ok(segs) -> segs.filter(s -> !isLiteral(s))
+    Err(_) -> return None
+  val fullNames = parsed(full) match
+    Ok(segs) -> segs.flatMap(s -> boundName(s).toVector)
+    Err(_) -> return None
+  val positional = reads.sources.filter(isPositional)
+  if positional.length > ownSegs.length then return Some(TooManyPathInputs(ownSegs.length, positional.length))
+  for (s, i) in positional.zipWithIndex
+    val name = boundName(ownSegs(i)).getOrElse("")
+    if s == FromSegment && isRest(ownSegs(i)) then return Some(SegmentForRest(name))
+    if s == FromRest && isParam(ownSegs(i)) then return Some(RestForSegment(name))
+  for (name, s) in reads.named
+    if !fullNames.contains(name) then return Some(UnknownParameter(name))
+    val rest = full.split("/").contains("*" + name)
+    if s == FromSegment && rest then return Some(SegmentForRest(name))
+    if s == FromRest && !rest then return Some(RestForSegment(name))
+  for seg in ownSegs.drop(positional.length)
+    val name = boundName(seg).getOrElse("")
+    if !reads.named.exists(n -> n.0 == name) then return Some(UnreadParameter(name))
+  None

@@ -1,0 +1,386 @@
+module tests
+
+// Typed handlers through the builder form: handlers of no parameter to three, each parameter read as
+// its type's `Input` says and each result answered as its `Reply` says; raw handlers beside them; a
+// value that does not read as its type answered `400`; a handler that does not fit its pattern
+// refused by `compile`; `*name` parameters, route data types, query types and body inputs.
+
+import avin.net.http
+import avin.net.http.{Handler, Response, ServerRequest}
+import avin.uuid.Uuid
+
+import dev.turbineserver.turbine.{
+  Bound, FromBody, Input, PathRest, Query, Reply, RouteData, router, Source
+}
+
+// A body read as plain text, the way an add-on supplies a body input: `415` for any other type.
+data Plain(text: string)
+
+impl Input for Plain
+  static source() -> Source = FromBody
+  static read(r: ServerRequest, param: string) -> Result[Plain, Response] =
+    if r.header("Content-Type").exists(t -> t.startsWith("text/plain")) then Ok(Plain(r.text))
+    else Err(Response.text(415, "expected text/plain\n"))
+
+// An error a handler answers, with its own status.
+data Problem
+  Gone(what: string)
+
+impl Reply for Problem
+  toReply() -> Response = self match
+    Gone(what) -> Response.text(410, s"$what is gone\n")
+
+// A page of a listing, read from the query string.
+data Listing(page: int = 1, size: int = 2) derives Query
+
+// A query with a field the query must give.
+data Search(term: string, limit: int = 10) derives Query
+
+// A user of an organisation, both read from route parameters by name.
+data OrgUser(@Bound org: string, @Bound id: long) derives RouteData
+
+// Everything an update reads: a route parameter, a query and the body.
+data Update(@Bound id: long, listing: Listing, body: Plain) derives RouteData
+
+// The rest of a path, read by name.
+data Tail(@Bound rest: PathRest) derives RouteData
+
+// A field read from the path without `@Bound`.
+data Unmarked(id: long) derives RouteData
+
+// A field marked `@Bound` that is not read from the path.
+data MarkedQuery(@Bound listing: Listing) derives RouteData
+
+// A route data type inside another, its names read through the outer one.
+data Nested(user: OrgUser, listing: Listing) derives RouteData
+
+@test("one verb takes typed handlers of no parameter, one, two and three")
+arities()
+  val table = compiled(
+    router().get("/hello", () -> "hello").get("/users/:id", (id: long) -> s"user $id").get(
+      "/users/:id/posts/:post",
+      (id: long, post: int) -> s"user $id post $post"
+    ).get("/a/:x/:y/:z", (x: string, y: int, z: long) -> s"$x ${y + 1} ${z * 2}")
+  )
+  assertEq(got(table, "/hello"), "200 hello")
+  assertEq(got(table, "/users/7"), "200 user 7")
+  assertEq(got(table, "/users/7/posts/3"), "200 user 7 post 3")
+  assertEq(got(table, "/a/q/1/21"), "200 q 2 42")
+
+@test("every verb takes a typed handler")
+everyVerb()
+  val table = compiled(
+    router().get("/r/:n", (n: int) -> s"get $n").post(
+      "/r/:n",
+      (n: int) -> s"post $n"
+    ).put("/r/:n", (n: int) -> s"put $n").patch("/r/:n", (n: int) -> s"patch $n").delete(
+      "/r/:n",
+      (n: int) -> s"delete $n"
+    ).head("/r/:n", (n: int) -> s"head $n").options("/r/:n", (n: int) -> s"options $n")
+  )
+  for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    assertEq(got(table, method, "/r/4"), s"200 ${method.toLower} 4")
+
+@test("each verb takes typed handlers of every arity")
+verbArities()
+  val table = compiled(
+    router().post("/p0", () -> "p0").post("/p2/:a/:b", (a: int, b: int) -> s"${a + b}").post(
+      "/p3/:a/:b/:c",
+      (a: int, b: int, c: int) -> s"${a + b + c}"
+    ).delete("/d0", () -> "d0").delete("/d3/:a/:b/:c", (a: string, b: string, c: string) -> a + b + c)
+  )
+  assertEq(got(table, "POST", "/p0"), "200 p0")
+  assertEq(got(table, "POST", "/p2/1/2"), "200 3")
+  assertEq(got(table, "POST", "/p3/1/2/3"), "200 6")
+  assertEq(got(table, "DELETE", "/d0"), "200 d0")
+  assertEq(got(table, "DELETE", "/d3/x/y/z"), "200 xyz")
+
+@test("path inputs read as long, int, string, bool, real and Uuid")
+scalars()
+  val table = compiled(
+    router().get("/long/:v", (v: long) -> s"${v + 1}").get("/int/:v", (v: int) -> s"${v * 2}").get(
+      "/string/:v",
+      (v: string) -> v.toUpper
+    ).get(
+      "/bool/:v",
+      (v: bool) -> if v then "yes" else "no"
+    ).get("/real/:v", (v: real) -> s"${v * 2.0}").get("/uuid/:v", (v: Uuid) -> s"$v")
+  )
+  assertEq(got(table, "/long/9000000000"), "200 9000000001")
+  assertEq(got(table, "/int/21"), "200 42")
+  assertEq(got(table, "/string/caf%C3%A9"), "200 CAFÉ")
+  assertEq(got(table, "/bool/true"), "200 yes")
+  assertEq(got(table, "/bool/false"), "200 no")
+  assertEq(got(table, "/real/1.25"), "200 2.5")
+  assertEq(got(table, "/uuid/123e4567-e89b-12d3-a456-426614174000"), "200 123e4567-e89b-12d3-a456-426614174000")
+
+@test("a path value that does not read as its type answers 400 naming it")
+decodeFailures()
+  val table = compiled(
+    router().get(
+      "/long/:v",
+      (v: long) -> s"$v"
+    ).get("/int/:v", (v: int) -> s"$v").get("/bool/:v", (v: bool) -> s"$v").get("/uuid/:v", (v: Uuid) -> s"$v").get(
+      "/two/:a/:b",
+      (a: long, b: long) -> s"$a $b"
+    )
+  )
+  assertEq(got(table, "/long/abc"), "400 the route parameter `v` is `abc`, which is not a long")
+  assertEq(got(table, "/int/99999999999"), "400 the route parameter `v` is `99999999999`, which is not an int")
+  assertEq(got(table, "/bool/maybe"), "400 the route parameter `v` is `maybe`, which is not true or false")
+  assertEq(got(table, "/uuid/nope"), "400 the route parameter `v` is `nope`, which is not a UUID")
+  assertEq(got(table, "/two/1/x"), "400 the route parameter `b` is `x`, which is not a long")
+  assertEq(got(table, "/two/x/y"), "400 the route parameter `a` is `x`, which is not a long")
+
+@test("raw handlers and typed ones sit side by side on one router and one verb")
+rawBesideTyped()
+  val raw: Handler = r -> Response.text(200, s"raw ${r.path}")
+  val table = compiled(
+    router().get("/value", raw).get(
+      "/lambda/:id",
+      r -> Response.text(200, s"lambda ${r.param("id")}")
+    ).get("/typed/:id", (id: long) -> s"typed $id").get(
+      "/request/:id",
+      (id: long, r: ServerRequest) -> s"$id ${r.method}"
+    ).get("/say/:id", say("say"))
+  )
+  assertEq(got(table, "/value"), "200 raw /value")
+  assertEq(got(table, "/lambda/x"), "200 lambda x")
+  assertEq(got(table, "/typed/3"), "200 typed 3")
+  assertEq(got(table, "/request/3"), "200 3 GET")
+  assertEq(got(table, "/say/3"), "200 say id=3")
+
+@test("a raw handler is never checked against its pattern")
+rawUnchecked()
+  assertEq(problemsOf(router().get("/a/:x/:y", say("a"))), "compiles")
+  assertEq(problemsOf(router().get("/b/*rest", _ -> Response.text(200, "b"))), "compiles")
+
+@test("replies: a string 200, unit 204, a response as it is, None 404, and either side of a result")
+replies()
+  val table = compiled(
+    router().get("/text", () -> "hi").delete("/nothing", () -> ()).get(
+      "/response",
+      () -> Response.text(201, "made")
+    ).get("/maybe/:n", (n: int) -> if n > 0 then Some(s"got $n") else None).get(
+      "/either/:n",
+      (n: int) -> if n > 0 then Ok(s"ok $n") else Err(Gone(s"$n"))
+    ).get("/raw-err/:n", (n: int) -> if n > 0 then Ok("fine") else Err(Response.text(418, "teapot")))
+  )
+  assertEq(got(table, "/text"), "200 hi")
+  val none = table.handle(ServerRequest("DELETE", "/nothing"))
+  assertEq(s"${none.status} ${none.reason} [${none.text}]", "204 No Content []")
+  assertEq(got(table, "/response"), "201 made")
+  assertEq(got(table, "/maybe/2"), "200 got 2")
+  assertEq(got(table, "/maybe/0"), "404 Not Found")
+  assertEq(got(table, "/either/2"), "200 ok 2")
+  assertEq(got(table, "/either/0"), "410 0 is gone")
+  assertEq(got(table, "/raw-err/1"), "200 fine")
+  assertEq(got(table, "/raw-err/0"), "418 teapot")
+
+@test("a handler taking more path inputs than its pattern binds is refused at compile")
+tooMany()
+  assertEq(
+    problemsOf(router().get("/users/:id", (id: long, post: long) -> "x")),
+    "the route GET `/users/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path"
+  )
+  assertEq(
+    problemsOf(router().get("/users", (id: long) -> "x")),
+    "the route GET `/users` does not fit its handler: its pattern binds 0 parameters and its handler takes 1 from the path"
+  )
+
+@test("a handler leaving one of its pattern's parameters unread is refused at compile")
+unread()
+  assertEq(
+    problemsOf(router().get("/users/:id", () -> "x")),
+    "the route GET `/users/:id` does not fit its handler: its handler does not read the parameter `id`"
+  )
+  assertEq(
+    problemsOf(router().get("/users/:id/posts/:post", (id: long) -> "x")),
+    "the route GET `/users/:id/posts/:post` does not fit its handler: its handler does not read the parameter `post`"
+  )
+  assertEq(
+    problemsOf(router().post("/users/:id", (r: ServerRequest, l: Listing) -> "x")),
+    "the route POST `/users/:id` does not fit its handler: its handler does not read the parameter `id`"
+  )
+
+@test("non-path inputs take no position: a request, a query and a body fill none of the pattern's parameters")
+nonPathInputs()
+  val table = compiled(
+    router().post(
+      "/a/:x",
+      (r: ServerRequest, x: int, l: Listing) -> s"${r.method} $x ${l.page}"
+    ).post("/b/:x/:y", (p: Plain, x: string, y: string) -> s"$x $y ${p.text}")
+  )
+  assertEq(got(table, "POST", "/a/5?page=3"), "200 POST 5 3")
+  assertEq(sent(table, "POST", "/b/p/q", "text/plain", "body"), "200 p q body")
+
+@test("every problem of a router is reported at once, typed ones among the others")
+allProblems()
+  val r = router()
+    .get("/a/:id", () -> "x")
+    .get("/b", (id: long) -> "x")
+    .get("/c", say("c"))
+    .get("/c", say("c"))
+  assertEq(
+    problemsOf(r),
+    "the route GET `/a/:id` does not fit its handler: its handler does not read the parameter `id`; the route GET `/b` does not fit its handler: its pattern binds 0 parameters and its handler takes 1 from the path; the route GET `/c` is declared more than once"
+  )
+
+@test("a `*name` parameter is read by `PathRest`: all of the rest, none of it, its segments")
+restParameter()
+  val table = compiled(
+    router().get("/files/*rest", (rest: PathRest) -> s"[${rest.text}] ${rest.segments.length}").get(
+      "/u/:id/*tail",
+      (id: long, tail: PathRest) -> s"$id ${tail.segments.mkString("|")}"
+    )
+  )
+  assertEq(got(table, "/files/a/b/c"), "200 [a/b/c] 3")
+  assertEq(got(table, "/files/"), "200 [] 0")
+  assertEq(got(table, "/files"), "200 [] 0")
+  assertEq(got(table, "/u/4/x/y"), "200 4 x|y")
+
+@test("a single-segment input at a `*name` parameter, and `PathRest` at a `:name` one, are refused at compile")
+restMismatch()
+  assertEq(
+    problemsOf(router().get("/files/*rest", (rest: string) -> rest)),
+    "the route GET `/files/*rest` does not fit its handler: its handler reads `*rest` as one segment; a `*` parameter is read as `PathRest`"
+  )
+  assertEq(
+    problemsOf(router().get("/files/:name", (name: PathRest) -> name.text)),
+    "the route GET `/files/:name` does not fit its handler: its handler reads `:name` as `PathRest`, which reads only a `*` parameter"
+  )
+  assertEq(
+    problemsOf(router().get("/files/*rest", () -> "x")),
+    "the route GET `/files/*rest` does not fit its handler: its handler does not read the parameter `rest`"
+  )
+
+@test("a route data type reads route parameters by name, in any order of the pattern")
+routeData()
+  val table = compiled(
+    router().get(
+      "/orgs/:org/users/:id",
+      (u: OrgUser) -> s"${u.org} ${u.id}"
+    ).get("/users/:id/of/:org", (u: OrgUser) -> s"${u.org} ${u.id}")
+  )
+  assertEq(got(table, "/orgs/acme/users/7"), "200 acme 7")
+  assertEq(got(table, "/users/7/of/acme"), "200 acme 7")
+  assertEq(got(table, "/orgs/acme/users/x"), "400 the route parameter `id` is `x`, which is not a long")
+
+@test("a route data type gathers a route parameter, a query and a body in one value")
+routeDataMixed()
+  val table = compiled(router().put("/users/:id", (u: Update) -> s"${u.id} page ${u.listing.page} ${u.body.text}"))
+  assertEq(sent(table, "PUT", "/users/5?page=3", "text/plain", "eve"), "200 5 page 3 eve")
+  assertEq(sent(table, "PUT", "/users/5", "text/plain", "eve"), "200 5 page 1 eve")
+  assertEq(sent(table, "PUT", "/users/5", "application/json", "{}"), "415 expected text/plain")
+  assertEq(
+    sent(table, "PUT", "/users/x", "text/plain", "eve"),
+    "400 the route parameter `id` is `x`, which is not a long"
+  )
+
+@test("a route data type and positional inputs together: positions first, the rest by name")
+routeDataBesidePositions()
+  val table = compiled(router().get("/orgs/:org/users/:id", (org: string, u: OrgUser) -> s"$org ${u.id}"))
+  assertEq(got(table, "/orgs/acme/users/2"), "200 acme 2")
+
+@test("a route data type reads a `*name` parameter as `PathRest`")
+routeDataRest()
+  val table = compiled(router().get("/files/*rest", (t: Tail) -> t.rest.text))
+  assertEq(got(table, "/files/a/b"), "200 a/b")
+
+@test("a route data type naming a parameter the pattern does not bind is refused at compile")
+routeDataUnknown()
+  assertEq(
+    problemsOf(router().get("/users/:id", (u: OrgUser) -> "x")),
+    "the route GET `/users/:id` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+  )
+  assertEq(
+    problemsOf(router().get("/orgs/:org/users/:id/:extra", (u: OrgUser) -> "x")),
+    "the route GET `/orgs/:org/users/:id/:extra` does not fit its handler: its handler does not read the parameter `extra`"
+  )
+  assertEq(
+    problemsOf(router().get("/files/:rest", (t: Tail) -> "x")),
+    "the route GET `/files/:rest` does not fit its handler: its handler reads `:rest` as `PathRest`, which reads only a `*` parameter"
+  )
+
+@test("a route data type's path field without `@Bound`, and a marked field not from the path, are refused at compile")
+routeDataMarks()
+  assertEq(
+    problemsOf(router().get("/users/:id", (u: Unmarked) -> "x")),
+    "the route GET `/users/:id` does not fit its handler: the field `id` of `Unmarked` is read from the path but is not marked `@Bound`"
+  )
+  assertEq(
+    problemsOf(router().get("/users", (m: MarkedQuery) -> "x")),
+    "the route GET `/users` does not fit its handler: the field `listing` of `MarkedQuery` is marked `@Bound` but is not read from the path"
+  )
+
+@test("a route data type inside another reads its names, and they are checked, through the outer one")
+routeDataNested()
+  val table = compiled(
+    router().get("/orgs/:org/users/:id", (n: Nested) -> s"${n.user.org} ${n.user.id} ${n.listing.page}")
+  )
+  assertEq(got(table, "/orgs/acme/users/3?page=4"), "200 acme 3 4")
+  assertEq(
+    problemsOf(router().get("/users/:id", (n: Nested) -> "x")),
+    "the route GET `/users/:id` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+  )
+
+@test("a query type reads its fields from the query, defaults where it gives none, 400 where it gives a bad one")
+queryInput()
+  val table = compiled(
+    router().get("/list", (l: Listing) -> s"${l.page} ${l.size}").get("/search", (s: Search) -> s"${s.term} ${s.limit}")
+  )
+  assertEq(got(table, "/list"), "200 1 2")
+  assertEq(got(table, "/list?size=5&page=2"), "200 2 5")
+  assertEq(got(table, "/list?page=two"), "400 the query parameter `page` is `two`, which is not an int")
+  assertEq(got(table, "/search?term=cat"), "200 cat 10")
+  assertEq(got(table, "/search?limit=3"), "400 the query parameter `term` is missing")
+
+@test("a body input is read from the body, beside path inputs, and answers its own refusal")
+bodyInput()
+  val table = compiled(router().post("/notes/:id", (id: long, body: Plain) -> s"$id: ${body.text}"))
+  assertEq(sent(table, "POST", "/notes/3", "text/plain", "hello"), "200 3: hello")
+  assertEq(sent(table, "POST", "/notes/3", "application/json", "{}"), "415 expected text/plain")
+  assertEq(
+    sent(table, "POST", "/notes/x", "text/plain", "hello"),
+    "400 the route parameter `id` is `x`, which is not a long"
+  )
+
+@test("middleware wraps typed routes as it wraps raw ones, and may answer without them")
+middlewareWrapsTyped()
+  val guarded = router().use(deny).get("/:id", (id: long) -> s"secret $id")
+  val table = compiled(
+    router().use(tag("outer")).get(
+      "/users/:id",
+      (id: long) -> s"user $id"
+    ).get("/raw", say("raw")).mount("/secret", guarded)
+  )
+  assertEq(got(table, "/users/3"), "200 outer(user 3)")
+  assertEq(got(table, "/users/x"), "400 outer(the route parameter `id` is `x`, which is not a long)")
+  assertEq(got(table, "/raw"), "200 outer(raw)")
+  assertEq(got(table, "/secret/1"), "401 outer(denied)")
+
+@test("404 and 405 are answered as before beside typed routes")
+typedNotFoundAndNotAllowed()
+  val table = compiled(router().get("/users/:id", (id: long) -> s"user $id").delete("/users/:id", (id: long) -> ()))
+  assertEq(got(table, "/nothing"), "404 Not Found")
+  assertEq(got(table, "/users"), "404 Not Found")
+  val refused = table.handle(ServerRequest("POST", "/users/1"))
+  assertEq(s"${refused.status} ${refused.header("Allow")}", "405 Some(DELETE, GET, HEAD)")
+  assertEq(got(table, "HEAD", "/users/2"), "200 user 2")
+
+@test("the engine serves typed routes: a path value, a decode failure, a body and a unit reply")
+servesTyped()
+  val table = compiled(
+    router().get("/users/:id", (id: long) -> s"user $id").post(
+      "/notes/:id",
+      (id: long, body: Plain) -> s"$id: ${body.text}"
+    ).delete("/notes/:id", (id: long) -> ())
+  )
+  val server = http.serve("127.0.0.1", 0, table.handle).ok.get
+  defer server.shutdown()
+  val base = s"http://127.0.0.1:${server.port()}"
+  assertEq(http.get(base + "/users/7").ok.get.text, "user 7")
+  val bad = http.get(base + "/users/seven").ok.get
+  assertEq(s"${bad.status} ${bad.text.trim}", "400 the route parameter `id` is `seven`, which is not a long")
+  assertEq(http.post(base + "/notes/2", "hi", "text/plain").ok.get.text, "2: hi")
+  assertEq(http.delete(base + "/notes/2").ok.get.status, 204)

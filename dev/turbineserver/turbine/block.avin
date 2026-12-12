@@ -53,6 +53,97 @@ head(pattern: string, handler: Handler, using block: RouterBlock) = route("HEAD"
 // Declares a route for `OPTIONS`.
 options(pattern: string, handler: Handler, using block: RouterBlock) = route("OPTIONS", pattern, handler)
 
+// Each verb also takes a typed handler of no parameter, one, two or three, declaring the route as
+// the `Router` method of the same verb does. A lambda whose parameter types are written chooses
+// these; a `Handler` value and a lambda without written types choose the raw verb above.
+get[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.get(pattern, h)
+
+get[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.get(pattern, h)
+
+get[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.get(pattern, h)
+
+get[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.get(pattern, h)
+
+post[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.post(pattern, h)
+
+post[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.post(pattern, h)
+
+post[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.post(pattern, h)
+
+post[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.post(pattern, h)
+
+put[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.put(pattern, h)
+
+put[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.put(pattern, h)
+
+put[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.put(pattern, h)
+
+put[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.put(pattern, h)
+
+patch[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.patch(pattern, h)
+
+patch[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.patch(pattern, h)
+
+patch[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.patch(pattern, h)
+
+patch[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.patch(pattern, h)
+
+delete[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.delete(pattern, h)
+
+delete[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.delete(pattern, h)
+
+delete[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.delete(pattern, h)
+
+delete[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.delete(pattern, h)
+
+head[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.head(pattern, h)
+
+head[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.head(pattern, h)
+
+head[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.head(pattern, h)
+
+head[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O, using block: RouterBlock) =
+  block.current = block.current.head(pattern, h)
+
+options[O: Reply](pattern: string, @sendable h: () -> O, using block: RouterBlock) =
+  block.current = block.current.options(pattern, h)
+
+options[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, using block: RouterBlock) =
+  block.current = block.current.options(pattern, h)
+
+options[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, using block: RouterBlock) =
+  block.current = block.current.options(pattern, h)
+
+options[A: Input, B: Input, C: Input, O: Reply](
+    pattern: string,
+    @sendable h: (A, B, C) -> O,
+    using block: RouterBlock
+) =
+  block.current = block.current.options(pattern, h)
+
 // Covers every route of the block's router with `middleware`, as `Router.use` does: the routes its
 // own lines declare and those of every scope and mount under it, wherever in the block the `use` is
 // written, and no route outside it.
