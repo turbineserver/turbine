@@ -1,0 +1,46 @@
+module tests
+
+// The README's examples: the users router mounted and served, specificity between `/me` and `/:id`,
+// and the middleware order of the admin router.
+import avin.net.http
+import avin.net.http.{Response, ServerRequest}
+import dev.avinlang.turbine.{Middleware, router}
+
+readmeUser(r: ServerRequest) -> Response = Response.text(200, s"user ${r.param("id")}")
+
+readmeMe(r: ServerRequest) -> Response = Response.text(200, "the signed-in user")
+
+val readmeUsers = router().get("/me", readmeMe).get("/:id", readmeUser)
+
+val readmeApp = router().get("/health", _ -> Response.text(200, "ok")).mount("/users", readmeUsers)
+
+@test("the README's first example: the users router mounted and served, `/me` beating `/:id`")
+readmeServe()
+  val table = readmeApp.compile().ok.get
+  val server = http.serve("127.0.0.1", 0, table.handle).ok.get
+  defer server.shutdown()
+  val base = s"http://127.0.0.1:${server.port()}"
+  assertEq(http.get(base + "/health").ok.get.text, "ok")
+  assertEq(http.get(base + "/users/me").ok.get.text, "the signed-in user")
+  assertEq(http.get(base + "/users/7").ok.get.text, "user 7")
+
+val readmeTraced: Middleware = h -> r -> h(r).withHeader("X-Traced", "yes")
+
+readmeForbidden() -> Response = Response.text(403, "admins only")
+
+val readmeRequireAdmin: Middleware = h -> r -> if r.header("X-Admin") == Some("yes") then h(r) else readmeForbidden()
+
+readmeStats(r: ServerRequest) -> Response = Response.text(200, "stats")
+
+readmeHome(r: ServerRequest) -> Response = Response.text(200, "home")
+
+@test("the README's middleware: `traced` covers everything, `requireAdmin` only the admin router")
+readmeMiddleware()
+  val admin = router().use(readmeRequireAdmin).get("/stats", readmeStats)
+  val table = router().use(readmeTraced).mount("/admin", admin).get("/", readmeHome).compile().ok.get
+  val refused = table.handle(ServerRequest("GET", "/admin/stats"))
+  assertEq(s"${refused.status} ${refused.text} ${refused.header("X-Traced")}", "403 admins only Some(yes)")
+  val allowed = table.handle(ServerRequest("GET", "/admin/stats", [("X-Admin", "yes")]))
+  assertEq(s"${allowed.status} ${allowed.text} ${allowed.header("X-Traced")}", "200 stats Some(yes)")
+  val home = table.handle(ServerRequest("GET", "/"))
+  assertEq(s"${home.status} ${home.text} ${home.header("X-Traced")}", "200 home Some(yes)")

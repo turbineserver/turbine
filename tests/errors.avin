@@ -1,0 +1,170 @@
+module tests
+
+// What `compile` refuses: conflicts between routes, malformed patterns and mount prefixes, and bad
+// methods, every one reported at once and each naming the full patterns it concerns.
+import dev.avinlang.turbine.{
+  BadMethod, BadPrefix, DuplicateParameter, DuplicateRoute, EmptyParameterName, MalformedPattern, NoLeadingSlash,
+  RestInPrefix, RestNotLast, router, RouteError, Router, SamePaths, TrailingSlash
+}
+
+problems(r: Router) -> Vector[RouteError] = r.compile() match
+  Ok(_) -> fail("the router compiled")
+  Err(found) -> found
+
+@test("two routes of one method differing only in parameter names match the same paths")
+samePaths()
+  val r = router().get("/users/:id", say("a")).get("/users/:name", say("b"))
+  assertEq(problems(r), Vector(SamePaths("GET", "/users/:id", "/users/:name")))
+  assertEq(
+    problems(r).map(p -> p.message),
+    Vector("the routes GET `/users/:id` and GET `/users/:name` match the same paths")
+  )
+
+@test("two rest routes at one position match the same paths")
+sameRest()
+  val r = router().get("/files/*a", say("a")).get("/files/*b", say("b"))
+  assertEq(problems(r), Vector(SamePaths("GET", "/files/*a", "/files/*b")))
+
+@test("a conflict across routers names both full patterns")
+samePathsAcrossRouters()
+  val r = router().get("/api/users/:id", say("a")).mount(
+    "/api",
+    router().mount("/users", router().get("/:uid", say("b")))
+  )
+  assertEq(problems(r), Vector(SamePaths("GET", "/api/users/:id", "/api/users/:uid")))
+
+@test("a route declared twice is a duplicate, in one router or across mounts")
+duplicateRoute()
+  assertEq(problems(router().get("/a", say("a")).get("/a", say("b"))), Vector(DuplicateRoute("GET", "/a")))
+  assertEq(
+    problems(router().post("/x/a", say("a")).mount("/x", router().post("/a", say("b")))),
+    Vector(DuplicateRoute("POST", "/x/a"))
+  )
+  assertEq(
+    problems(router().get("/a", say("a")).get("/a", say("b"))).map(p -> p.message),
+    Vector("the route GET `/a` is declared more than once")
+  )
+
+@test("the same router mounted twice at one prefix duplicates each of its routes")
+mountedTwiceAtOnePrefix()
+  val child = router().get("/a", say("a")).get("/:b", say("b"))
+  assertEq(
+    problems(router().mount("/m", child).mount("/m", child)),
+    Vector(DuplicateRoute("GET", "/m/a"), DuplicateRoute("GET", "/m/:b"))
+  )
+
+@test("one pattern for two methods, or one method for patterns of different shapes, is no conflict")
+noConflict()
+  val r = router()
+    .get("/users/:id", say("get"))
+    .delete("/users/:uid", say("delete"))
+    .get("/users/:other/posts", say("posts"))
+    .get("/users/me", say("me"))
+    .get("/users/*rest", say("rest"))
+  assert(r.compile().isOk)
+
+@test("a parameter with no name is malformed, written `:` or `*`")
+emptyParameterName()
+  assertEq(
+    problems(router().get("/users/:", say("a"))),
+    Vector(MalformedPattern("GET", "/users/:", EmptyParameterName))
+  )
+  assertEq(
+    problems(router().get("/files/*", say("a"))),
+    Vector(MalformedPattern("GET", "/files/*", EmptyParameterName))
+  )
+  assertEq(problems(router().get("/:/x", say("a"))), Vector(MalformedPattern("GET", "/:/x", EmptyParameterName)))
+
+@test("a rest segment before the last is malformed")
+restNotLast()
+  assertEq(
+    problems(router().get("/files/*path/raw", say("a"))),
+    Vector(MalformedPattern("GET", "/files/*path/raw", RestNotLast("path")))
+  )
+  assertEq(problems(router().get("/*a/*b", say("a"))), Vector(MalformedPattern("GET", "/*a/*b", RestNotLast("a"))))
+
+@test("a name bound twice in one pattern is malformed, its mount prefixes counted")
+duplicateParameter()
+  assertEq(
+    problems(router().get("/:id/x/:id", say("a"))),
+    Vector(MalformedPattern("GET", "/:id/x/:id", DuplicateParameter("id")))
+  )
+  assertEq(
+    problems(router().get("/:id/*id", say("a"))),
+    Vector(MalformedPattern("GET", "/:id/*id", DuplicateParameter("id")))
+  )
+  val across = router().mount("/users/:id", router().get("/posts/:id", say("a")))
+  assertEq(problems(across), Vector(MalformedPattern("GET", "/users/:id/posts/:id", DuplicateParameter("id"))))
+  assertEq(
+    problems(across).map(p -> p.message),
+    Vector("the route GET `/users/:id/posts/:id` is malformed: it binds `id` twice")
+  )
+
+@test("a pattern not beginning with `/` is malformed, named under its prefix")
+noLeadingSlash()
+  assertEq(problems(router().get("users", say("a"))), Vector(MalformedPattern("GET", "users", NoLeadingSlash)))
+  assertEq(problems(router().get("", say("a"))), Vector(MalformedPattern("GET", "", NoLeadingSlash)))
+  assertEq(
+    problems(router().mount("/api", router().get("users", say("a")))),
+    Vector(MalformedPattern("GET", "/apiusers", NoLeadingSlash))
+  )
+
+@test("a method that is not a token is refused")
+badMethod()
+  assertEq(problems(router().route("", "/a", say("a"))), Vector(BadMethod("", "/a")))
+  assertEq(problems(router().route("GET POST", "/a", say("a"))), Vector(BadMethod("GET POST", "/a")))
+  assertEq(problems(router().mount("/m", router().route("A(B)", "/", say("a")))), Vector(BadMethod("A(B)", "/m")))
+
+@test("a mount prefix must begin with `/` and, unless it is `/`, not end with one")
+badPrefixSlashes()
+  val child = router().get("/a", say("a"))
+  assertEq(problems(router().mount("api", child)), Vector(BadPrefix("/", "api", NoLeadingSlash)))
+  assertEq(problems(router().mount("", child)), Vector(BadPrefix("/", "", NoLeadingSlash)))
+  assertEq(problems(router().mount("/api/", child)), Vector(BadPrefix("/", "/api/", TrailingSlash)))
+  assertEq(problems(router().mount("//", child)), Vector(BadPrefix("/", "//", TrailingSlash)))
+
+@test("a mount prefix may not hold a rest segment, an empty name or a name twice")
+badPrefixSegments()
+  val child = router().get("/a", say("a"))
+  assertEq(
+    problems(router().mount("/files/*rest", child)),
+    Vector(BadPrefix("/", "/files/*rest", RestInPrefix("rest")))
+  )
+  assertEq(problems(router().mount("/*rest/x", child)), Vector(BadPrefix("/", "/*rest/x", RestInPrefix("rest"))))
+  assertEq(problems(router().mount("/u/:", child)), Vector(BadPrefix("/", "/u/:", EmptyParameterName)))
+  assertEq(problems(router().mount("/:a/:a", child)), Vector(BadPrefix("/", "/:a/:a", DuplicateParameter("a"))))
+
+@test("a bad prefix inside a mounted router names where it is mounted, and leaves its routes out")
+badPrefixNested()
+  val r = router().mount("/api", router().mount("v1", router().get("/a", say("a")).get("/a", say("b"))))
+  assertEq(problems(r), Vector(BadPrefix("/api", "v1", NoLeadingSlash)))
+  assertEq(
+    problems(r).map(p -> p.message),
+    Vector("the mount prefix `v1` under `/api` is malformed: it does not begin with `/`")
+  )
+  assertEq(r.endpoints().length, 0)
+
+@test("a bad prefix is reported for a router with no routes")
+badPrefixEmptyChild()
+  assertEq(problems(router().mount("x", router())), Vector(BadPrefix("/", "x", NoLeadingSlash)))
+
+@test("every problem in the tree is reported together")
+everyProblem()
+  val r = router()
+    .get("/users/:id", say("a"))
+    .get("/users/:name", say("b"))
+    .get("/x/:", say("c"))
+    .route("BAD METHOD", "/y", say("d"))
+    .mount("z/", router())
+    .get("/w", say("e"))
+    .get("/w", say("f"))
+  assertEq(
+    problems(r),
+    Vector(
+      BadMethod("BAD METHOD", "/y"),
+      BadPrefix("/", "z/", NoLeadingSlash),
+      SamePaths("GET", "/users/:id", "/users/:name"),
+      MalformedPattern("GET", "/x/:", EmptyParameterName),
+      DuplicateRoute("GET", "/w")
+    )
+  )

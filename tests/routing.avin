@@ -1,0 +1,341 @@
+module tests
+
+// Dispatch: patterns and what they bind, the conventions of the engine's router, specificity across
+// positions, routers and declaration orders, mounting, and immutability.
+import avin.net.http.{Response, ServerRequest}
+import dev.avinlang.turbine.{Dispatch, Matched, MethodNotAllowed, NotFound, router, Router, RouteTable}
+
+// The answer to a `Dispatch`, its handler's body left out: `pattern a=1`, `405 GET, HEAD` or `404`.
+shown(d: Dispatch) -> string = d match
+  Matched(pattern, _, params) -> (Vector(pattern) ++ params.map((k, v) -> s"$k=$v")).mkString(" ")
+  MethodNotAllowed(allow) -> s"405 ${allow.mkString(", ")}"
+  NotFound -> "404"
+
+dispatched(
+    table: RouteTable,
+    method: string,
+    target: string
+) -> string = shown(table.dispatch(ServerRequest(method, target)))
+
+@test("an empty router compiles to a table answering every request 404")
+emptyRouter()
+  val table = compiled(router())
+  assertEq(table.endpoints.length, 0)
+  assertEq(got(table, "/"), "404 Not Found")
+  assertEq(got(table, "/anything/at/all"), "404 Not Found")
+  assertEq(got(table, "POST", "/"), "404 Not Found")
+
+@test("the root route answers `/` and nothing else")
+rootRoute()
+  val table = compiled(router().get("/", say("root")))
+  assertEq(got(table, "/"), "200 root")
+  assertEq(got(table, "/x"), "404 Not Found")
+  assertEq(got(table, "/?q=1"), "200 root")
+
+@test("literal routes match their exact segments")
+literalRoutes()
+  val table = compiled(router().get("/a/b/c", say("abc")).get("/a/b", say("ab")).get("/a", say("a")))
+  assertEq(got(table, "/a"), "200 a")
+  assertEq(got(table, "/a/b"), "200 ab")
+  assertEq(got(table, "/a/b/c"), "200 abc")
+  assertEq(got(table, "/a/b/c/d"), "404 Not Found")
+  assertEq(got(table, "/b"), "404 Not Found")
+
+@test("parameters bind in the order the pattern writes them, and the request learns its route")
+parameters()
+  val table = compiled(router().get("/users/:id/posts/:post", say("post")))
+  assertEq(got(table, "/users/7/posts/42"), "200 post id=7 post=42")
+  assertEq(dispatched(table, "GET", "/users/7/posts/42"), "/users/:id/posts/:post id=7 post=42")
+  val routed = compiled(router().get("/users/:id", r -> Response.text(200, s"${r.route} ${r.param("id")}")))
+  assertEq(got(routed, "/users/ada"), "200 Some(/users/:id) ada")
+
+@test("routes naming the parameter at one position differently each bind their own names")
+parameterNamesPerRoute()
+  val table = compiled(
+    router().get("/users/:id", say("user")).get("/users/:uid/posts", say("posts")).delete("/users/:who", say("delete"))
+  )
+  assertEq(got(table, "/users/7"), "200 user id=7")
+  assertEq(got(table, "/users/7/posts"), "200 posts uid=7")
+  assertEq(got(table, "DELETE", "/users/7"), "200 delete who=7")
+
+@test("a parameter does not match an empty segment")
+parameterNotEmpty()
+  val table = compiled(router().get("/users/:id", say("user")))
+  assertEq(got(table, "/users/"), "404 Not Found")
+  assertEq(got(table, "/users"), "404 Not Found")
+  assertEq(got(table, "/users//"), "404 Not Found")
+
+@test("a rest segment binds the rest of the path joined by `/`, none of it included")
+restSegment()
+  val table = compiled(router().get("/files/*path", say("file")))
+  assertEq(got(table, "/files/a/b/c"), "200 file path=a/b/c")
+  assertEq(got(table, "/files/a"), "200 file path=a")
+  assertEq(got(table, "/files/"), "200 file path=")
+  assertEq(got(table, "/files"), "200 file path=")
+  assertEq(got(table, "/file"), "404 Not Found")
+
+@test("a rest segment at the root matches every path")
+restAtRoot()
+  val table = compiled(router().get("/*all", say("all")))
+  assertEq(got(table, "/"), "200 all all=")
+  assertEq(got(table, "/x/y"), "200 all all=x/y")
+
+@test("a trailing slash is an empty last segment: `/users/` is not `/users`")
+trailingSlash()
+  val bare = compiled(router().get("/users", say("bare")))
+  assertEq(got(bare, "/users"), "200 bare")
+  assertEq(got(bare, "/users/"), "404 Not Found")
+  val slashed = compiled(router().get("/users/", say("slashed")))
+  assertEq(got(slashed, "/users/"), "200 slashed")
+  assertEq(got(slashed, "/users"), "404 Not Found")
+  val both = compiled(router().get("/users/", say("slashed")).get("/users", say("bare")))
+  assertEq(got(both, "/users"), "200 bare")
+  assertEq(got(both, "/users/"), "200 slashed")
+
+@test("segments are matched decoded: an escaped literal, an escaped parameter, and an escaped slash")
+percentEncoded()
+  val table = compiled(router().get("/café", say("cafe")).get("/users/:id", say("user")))
+  assertEq(got(table, "/caf%C3%A9"), "200 cafe")
+  assertEq(got(table, "/café"), "200 cafe")
+  assertEq(got(table, "/users/a%20b"), "200 user id=a b")
+  assertEq(got(table, "/users/a%2Fb"), "200 user id=a/b")
+  assertEq(got(table, "/users/a/b"), "404 Not Found")
+
+@test("Unicode segments match literally and bind as parameters")
+unicodeSegments()
+  val table = compiled(router().get("/日本/:city", say("japan")).get("/files/*rest", say("files")))
+  assertEq(got(table, "/日本/東京"), "200 japan city=東京")
+  assertEq(got(table, "/%E6%97%A5%E6%9C%AC/%E6%9D%B1%E4%BA%AC"), "200 japan city=東京")
+  assertEq(got(table, "/files/ü/ö"), "200 files rest=ü/ö")
+
+@test("a path matched for other methods only is 405 with the Allow set; one matched by none is 404")
+notFoundAndNotAllowed()
+  val table = compiled(
+    router().post("/items", say("create")).put("/items/:id", say("put")).delete("/items/:id", say("delete"))
+  )
+  assertEq(got(table, "/items"), "405 Method Not Allowed")
+  assertEq(dispatched(table, "GET", "/items"), "405 POST")
+  assertEq(dispatched(table, "GET", "/items/3"), "405 DELETE, PUT")
+  assertEq(dispatched(table, "GET", "/things"), "404")
+  assertEq(table.handle(ServerRequest("GET", "/items/3")).header("Allow"), Some("DELETE, PUT"))
+  assertEq(table.handle(ServerRequest("GET", "/things")).header("Allow"), None)
+
+@test("the Allow set gathers every route matching the path, wherever declared, and names HEAD with GET")
+allowGathered()
+  val users = router().delete("/:id", say("delete")).patch("/*rest", say("patch"))
+  val table = compiled(router().get("/users/me", say("me")).mount("/users", users))
+  assertEq(dispatched(table, "POST", "/users/me"), "405 DELETE, GET, HEAD, PATCH")
+  assertEq(dispatched(table, "POST", "/users/7"), "405 DELETE, PATCH")
+  assertEq(dispatched(table, "POST", "/users/7/x"), "405 PATCH")
+
+@test("HEAD falls back to the matching GET route; a HEAD route of its own answers first")
+headFallback()
+  val table = compiled(router().get("/a", say("get a")).get("/b", say("get b")).head("/b", say("head b")))
+  assertEq(got(table, "HEAD", "/a"), "200 get a")
+  assertEq(got(table, "HEAD", "/b"), "200 head b")
+  assertEq(got(table, "GET", "/b"), "200 get b")
+  assertEq(dispatched(table, "HEAD", "/c"), "404")
+  val posts = compiled(router().post("/a", say("post")))
+  assertEq(dispatched(posts, "HEAD", "/a"), "405 POST")
+
+@test("OPTIONS, PATCH and a method of the program's own are routed like the rest; no OPTIONS is made")
+otherMethods()
+  val a = router().options("/a", say("options")).patch("/a", say("patch")).route("PURGE", "/a", say("purge"))
+  val table = compiled(a.get("/b", say("b")))
+  assertEq(got(table, "OPTIONS", "/a"), "200 options")
+  assertEq(got(table, "PATCH", "/a"), "200 patch")
+  assertEq(got(table, "PURGE", "/a"), "200 purge")
+  assertEq(dispatched(table, "OPTIONS", "/b"), "405 GET, HEAD")
+
+@test("specificity chooses among routes of the request's method: a GET-only literal does not take a DELETE")
+specificityPerMethod()
+  val table = compiled(router().get("/users/me", say("me")).delete("/users/:id", say("delete")))
+  assertEq(got(table, "DELETE", "/users/me"), "200 delete id=me")
+  assertEq(got(table, "GET", "/users/me"), "200 me")
+  assertEq(dispatched(table, "GET", "/users/7"), "405 DELETE")
+
+@test("a literal beats a parameter, which beats a rest, at the first segment")
+specificityFirst()
+  val table = compiled(router().get("/*rest", say("rest")).get("/:p", say("param")).get("/lit", say("literal")))
+  assertEq(got(table, "/lit"), "200 literal")
+  assertEq(got(table, "/other"), "200 param p=other")
+  assertEq(got(table, "/lit/x"), "200 rest rest=lit/x")
+  assertEq(got(table, "/"), "200 rest rest=")
+
+@test("a literal beats a parameter, which beats a rest, at a middle segment")
+specificityMiddle()
+  val table = compiled(router().get("/a/*rest", say("rest")).get("/a/:p/c", say("param")).get("/a/b/c", say("literal")))
+  assertEq(got(table, "/a/b/c"), "200 literal")
+  assertEq(got(table, "/a/x/c"), "200 param p=x")
+  assertEq(got(table, "/a/b/d"), "200 rest rest=b/d")
+  assertEq(got(table, "/a/x/d"), "200 rest rest=x/d")
+
+@test("a literal beats a parameter, which beats a rest, at the last segment")
+specificityLast()
+  val table = compiled(
+    router().get("/a/b/*rest", say("rest")).get("/a/b/:p", say("param")).get("/a/b/c", say("literal"))
+  )
+  assertEq(got(table, "/a/b/c"), "200 literal")
+  assertEq(got(table, "/a/b/x"), "200 param p=x")
+  assertEq(got(table, "/a/b/c/d"), "200 rest rest=c/d")
+
+@test("the first differing segment decides, whatever follows it")
+specificityLeftmost()
+  val table = compiled(router().get("/:a/b", say("param then literal")).get("/x/:b", say("literal then param")))
+  assertEq(got(table, "/x/b"), "200 literal then param b=b")
+  assertEq(got(table, "/y/b"), "200 param then literal a=y")
+
+@test("a more specific branch that fails further on gives way to the next")
+specificityBacktracks()
+  val table = compiled(
+    router().get("/users/me/settings", say("settings")).get("/users/:id/posts", say("posts")).get("/*rest", say("rest"))
+  )
+  assertEq(got(table, "/users/me/settings"), "200 settings")
+  assertEq(got(table, "/users/me/posts"), "200 posts id=me")
+  assertEq(got(table, "/users/me/other"), "200 rest rest=users/me/other")
+
+@test("a pattern that has ended beats a rest matching nothing")
+endBeatsRest()
+  val table = compiled(router().get("/files/*path", say("rest")).get("/files", say("index")))
+  assertEq(got(table, "/files"), "200 index")
+  assertEq(got(table, "/files/"), "200 rest path=")
+  assertEq(got(table, "/files/a"), "200 rest path=a")
+
+// The routes of `specificityOrder` in the order `order` gives, as one router.
+inOrder(order: Vector[int]) -> Router
+  val routes = Vector(
+    ("/users/me", "me"),
+    ("/users/:id", "user"),
+    ("/users/:id/posts", "posts"),
+    ("/users/me/posts", "my posts"),
+    ("/users/*rest", "users rest"),
+    ("/*all", "all"),
+    ("/:top", "top"),
+    ("/", "root")
+  )
+  var r = router()
+  for i in order
+    val (pattern, name) = routes(i)
+    r = r.get(pattern, say(name))
+  r
+
+val specificityProbes: Vector[string] = Vector(
+  "/",
+  "/users",
+  "/users/",
+  "/users/me",
+  "/users/7",
+  "/users/me/posts",
+  "/users/7/posts",
+  "/users/7/posts/1",
+  "/users/me/other",
+  "/x",
+  "/x/y"
+)
+
+@test("dispatch is the same whatever order the routes are declared in")
+specificityOrder()
+  val orders = Vector(
+    Vector(0, 1, 2, 3, 4, 5, 6, 7),
+    Vector(7, 6, 5, 4, 3, 2, 1, 0),
+    Vector(5, 1, 7, 3, 0, 6, 2, 4),
+    Vector(2, 4, 6, 0, 7, 1, 3, 5)
+  )
+  val expected = Vector(
+    "200 root",
+    "200 users rest rest=",
+    "200 users rest rest=",
+    "200 me",
+    "200 user id=7",
+    "200 my posts",
+    "200 posts id=7",
+    "200 users rest rest=7/posts/1",
+    "200 users rest rest=me/other",
+    "200 top top=x",
+    "200 all all=x/y"
+  )
+  for order in orders
+    val table = compiled(inOrder(order))
+    assertEq(specificityProbes.map(p -> got(table, p)), expected)
+
+@test("specificity holds across routers, whichever holds the literal and whichever is declared first")
+specificityAcrossRouters()
+  val users = router().get("/:id", say("user"))
+  val me = router().get("/me", say("me"))
+  val shapes = Vector(
+    router().get("/users/me", say("me")).mount("/users", users),
+    router().mount("/users", users).get("/users/me", say("me")),
+    router().get("/users/:id", say("user")).mount("/users", me),
+    router().mount("/users", me).get("/users/:id", say("user")),
+    router().mount("/users", me).mount("/users", users),
+    router().mount("/users", users).mount("/users", me)
+  )
+  for shape in shapes
+    val table = compiled(shape)
+    assertEq(got(table, "/users/me"), "200 me")
+    assertEq(got(table, "/users/7"), "200 user id=7")
+
+@test("a router mounted at `/` adds its routes at its parent's root")
+mountAtRoot()
+  val table = compiled(router().mount("/", router().get("/", say("root")).get("/a", say("a"))).get("/b", say("b")))
+  assertEq(got(table, "/"), "200 root")
+  assertEq(got(table, "/a"), "200 a")
+  assertEq(got(table, "/b"), "200 b")
+  assertEq(table.endpoints.map(e -> e.pattern), Vector("/b", "/", "/a"))
+
+@test("a route of `/` under a prefix answers the prefix itself, as the engine joins them")
+rootUnderPrefix()
+  val table = compiled(router().mount("/api", router().get("/", say("api"))))
+  assertEq(got(table, "/api"), "200 api")
+  assertEq(got(table, "/api/"), "404 Not Found")
+
+@test("routers nest three deep, their prefixes joined, a prefix binding parameters")
+nestedThreeDeep()
+  val posts = router().get("/", say("posts")).get("/:post", say("post"))
+  val user = router().get("/", say("user")).mount("/posts", posts)
+  val users = router().mount("/:id", user)
+  val table = compiled(router().mount("/api/v1", router().mount("/users", users)))
+  assertEq(got(table, "/api/v1/users/7"), "200 user id=7")
+  assertEq(got(table, "/api/v1/users/7/posts"), "200 posts id=7")
+  assertEq(got(table, "/api/v1/users/7/posts/9"), "200 post id=7 post=9")
+  assertEq(
+    table.endpoints.map(e -> e.pattern),
+    Vector("/api/v1/users/:id", "/api/v1/users/:id/posts", "/api/v1/users/:id/posts/:post")
+  )
+
+@test("the same router value mounted twice answers at both prefixes")
+mountedTwice()
+  val health = router().get("/health", say("health")).get("/:part", say("part"))
+  val table = compiled(router().mount("/a", health).mount("/b/c", health))
+  assertEq(got(table, "/a/health"), "200 health")
+  assertEq(got(table, "/b/c/health"), "200 health")
+  assertEq(got(table, "/b/c/x"), "200 part part=x")
+  assertEq(got(table, "/health"), "404 Not Found")
+
+@test("deriving a router leaves the original as it was")
+immutability()
+  val base = router().get("/a", say("a"))
+  val more = base.get("/b", say("b"))
+  val wrapped = base.use(deny)
+  val mounted = base.mount("/m", router().get("/c", say("c")))
+  assertEq(base.endpoints().map(e -> e.pattern), Vector("/a"))
+  assertEq(more.endpoints().map(e -> e.pattern), Vector("/a", "/b"))
+  assertEq(mounted.endpoints().map(e -> e.pattern), Vector("/a", "/m/c"))
+  val table = compiled(base)
+  assertEq(got(table, "/a"), "200 a")
+  assertEq(got(table, "/b"), "404 Not Found")
+  assertEq(got(table, "/m/c"), "404 Not Found")
+  assertEq(got(compiled(wrapped), "/a"), "401 denied")
+  assertEq(got(compiled(more), "/b"), "200 b")
+
+@test("a dispatch hands over the route's pattern, its wrapped handler and its parameters")
+dispatchValue()
+  val table = compiled(router().use(tag("t")).get("/users/:id", say("user")))
+  table.dispatch("GET", ["users", "7"]) match
+    Matched(pattern, handler, params) ->
+      assertEq(pattern, "/users/:id")
+      assertEq(params, Vector(("id", "7")))
+      assertEq(handler(ServerRequest("GET", "/users/7").routed(pattern, params)).text, "t(user id=7)")
+    other -> fail(s"expected a match, got ${shown(other)}")
+  assertEq(shown(table.dispatch("POST", ["users", "7"])), "405 GET, HEAD")
+  assertEq(shown(table.dispatch("GET", ["nobody"])), "404")

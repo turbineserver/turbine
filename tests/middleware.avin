@@ -1,0 +1,74 @@
+module tests
+
+// Middleware: the order it runs in, the subtree it covers whatever order `use` is called in, a
+// middleware answering without its handler, and the chain an endpoint records.
+import avin.net.http.{Response, ServerRequest}
+import dev.avinlang.turbine.{Middleware, router}
+
+@test("middleware runs in the order written, the first outermost")
+middlewareOrder()
+  val handler = say("h")
+  assertEq(got(compiled(router().use(tag("a"), tag("b")).get("/", handler)), "/"), "200 a(b(h))")
+  assertEq(got(compiled(router().use(tag("a")).use(tag("b")).get("/", handler)), "/"), "200 a(b(h))")
+
+@test("middleware covers routes declared before and after the `use`")
+middlewareOrderIndependent()
+  val before = compiled(router().get("/x", say("x")).use(tag("m")).get("/y", say("y")))
+  assertEq(got(before, "/x"), "200 m(x)")
+  assertEq(got(before, "/y"), "200 m(y)")
+  val inner = router().get("/c", say("c"))
+  val mountedFirst = compiled(router().mount("/i", inner).use(tag("m")))
+  assertEq(got(mountedFirst, "/i/c"), "200 m(c)")
+
+@test("a parent's middleware runs outside its child's, at every depth")
+middlewareNesting()
+  val leaf = router().use(tag("c")).get("/x", say("x"))
+  val middle = router().get("/y", say("y")).mount("/l", leaf).use(tag("b"))
+  val table = compiled(router().use(tag("a")).mount("/m", middle))
+  assertEq(got(table, "/m/l/x"), "200 a(b(c(x)))")
+  assertEq(got(table, "/m/y"), "200 a(b(y))")
+
+@test("a router's middleware does not reach its parent's routes or its siblings'")
+middlewareScoped()
+  val admin = router().use(tag("admin")).get("/panel", say("panel"))
+  val public = router().get("/home", say("home"))
+  val table = compiled(router().get("/top", say("top")).mount("/admin", admin).mount("/public", public))
+  assertEq(got(table, "/admin/panel"), "200 admin(panel)")
+  assertEq(got(table, "/public/home"), "200 home")
+  assertEq(got(table, "/top"), "200 top")
+
+@test("a router mounted under two parents takes each parent's middleware where it is reached")
+middlewarePerMount()
+  val shared = router().use(tag("s")).get("/x", say("x"))
+  val a = router().use(tag("a")).mount("/", shared)
+  val b = router().use(tag("b")).mount("/", shared)
+  val table = compiled(router().mount("/a", a).mount("/b", b))
+  assertEq(got(table, "/a/x"), "200 a(s(x))")
+  assertEq(got(table, "/b/x"), "200 b(s(x))")
+
+@test("a middleware may answer without calling the handler, and those inside it do not run")
+middlewareShortCircuit()
+  val table = compiled(router().use(tag("outer"), deny, tag("inner")).get("/x", say("x")))
+  assertEq(got(table, "/x"), "401 outer(denied)")
+  val guarded = compiled(router().get("/open", say("open")).mount("/admin", router().use(deny).get("/x", say("x"))))
+  assertEq(got(guarded, "/open"), "200 open")
+  assertEq(got(guarded, "/admin/x"), "401 denied")
+
+@test("middleware wraps only matched routes: 404 and 405 are the table's own")
+middlewareNotOnErrors()
+  val table = compiled(router().use(tag("m")).post("/x", say("x")))
+  assertEq(got(table, "/x"), "405 Method Not Allowed")
+  assertEq(got(table, "/y"), "404 Not Found")
+
+@test("a middleware sees the request with its parameters bound")
+middlewareSeesParams()
+  val echo: Middleware = h -> r -> Response.text(200, s"saw ${r.param("id")}, ${h(r).text}")
+  val table = compiled(router().mount("/users/:id", router().use(echo).get("/", say("user"))))
+  assertEq(got(table, "/users/7"), "200 saw 7, user id=7")
+
+@test("an endpoint records its middleware chain, outermost first")
+endpointChain()
+  val inner = router().use(tag("c")).get("/x", say("x"))
+  val endpoints = router().use(tag("a"), tag("b")).mount("/i", inner).get("/y", say("y")).endpoints()
+  assertEq(endpoints.map(e -> s"${e.method} ${e.pattern} ${e.middleware.length}"), Vector("GET /y 2", "GET /i/x 3"))
+  assertEq(endpoints(1).wrapped(ServerRequest("GET", "/i/x")).text, "a(b(c(x)))")

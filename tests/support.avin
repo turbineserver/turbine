@@ -1,0 +1,30 @@
+module tests
+
+// What the tests share: handlers that say who answered, a middleware that says it ran, and a way to
+// ask a compiled table for a response in one line.
+import avin.net.http.{Handler, Response, ServerRequest}
+import dev.avinlang.turbine.{Middleware, Router, RouteTable}
+
+// A handler answering 200 with `name` followed by each parameter its route bound, `name a=1 b=2`.
+say(name: string) -> Handler = r -> Response.text(200, (Vector(name) ++ r.params.map((k, v) -> s"$k=$v")).mkString(" "))
+
+// A middleware wrapping the body its handler answers in `name(…)`, keeping the status.
+tag(name: string) -> Middleware = h -> r -> wrapped(name, h(r))
+
+wrapped(name: string, inner: Response) -> Response = Response.text(inner.status, s"$name(${inner.text})")
+
+// A middleware answering 401 without calling its handler.
+val deny: Middleware = _ -> _ -> Response.text(401, "denied")
+
+// The table `r` compiles to, trapping where it does not compile.
+compiled(r: Router) -> RouteTable = r.compile() match
+  Ok(table) -> table
+  Err(problems) -> fail(s"the router does not compile: ${problems.mkString("; ")}")
+
+// The status and body `table` answers a request of `method` for `target` with.
+got(table: RouteTable, method: string, target: string) -> string
+  val response = table.handle(ServerRequest(method, target))
+  s"${response.status} ${response.text.trim}"
+
+// As `got` for `GET`.
+got(table: RouteTable, target: string) -> string = got(table, "GET", target)

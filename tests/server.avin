@@ -1,0 +1,24 @@
+module tests
+
+// A compiled table served by the engine's server on an ephemeral port, answering real requests.
+import avin.net.http
+import avin.net.http.Response
+import dev.avinlang.turbine.router
+
+@test("the engine serves a compiled table: a match, its parameters and middleware, 404, 405 and HEAD")
+servesTable()
+  val users = router().get("/:id", say("user")).get("/me", say("me")).delete("/:id", say("gone"))
+  val api = router().use(tag("api")).mount("/users", users)
+  val table = compiled(router().get("/health", _ -> Response.text(200, "ok")).mount("/api", api))
+  val server = http.serve("127.0.0.1", 0, table.handle).ok.get
+  defer server.shutdown()
+  val base = s"http://127.0.0.1:${server.port()}"
+  assertEq(http.get(base + "/health").ok.get.text, "ok")
+  assertEq(http.get(base + "/api/users/7").ok.get.text, "api(user id=7)")
+  assertEq(http.get(base + "/api/users/me").ok.get.text, "api(me)")
+  assertEq(http.get(base + "/api/users/caf%C3%A9").ok.get.text, "api(user id=café)")
+  assertEq(http.delete(base + "/api/users/me").ok.get.text, "api(gone id=me)")
+  assertEq(http.get(base + "/nothing").ok.get.status, 404)
+  val refused = http.post(base + "/api/users/7", "{}", "application/json").ok.get
+  assertEq(s"${refused.status} ${refused.header("Allow")}", "405 Some(DELETE, GET, HEAD)")
+  assertEq(http.head(base + "/health").ok.get.status, 200)

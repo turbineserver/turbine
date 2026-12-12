@@ -1,0 +1,411 @@
+module dev.avinlang.turbine
+
+// Routing. A `Router` is an immutable value: routes, the middleware that covers them, and other
+// routers mounted under prefixes, each method answering a new router and leaving the one it was
+// called on as it was. A router knows nothing of where it is mounted, so its patterns are relative,
+// and the same router may be mounted in several places. `compile` walks the tree once into a
+// `RouteTable`, a segment trie answering each request by specificity rather than by the order routes
+// were declared in, and refuses a tree holding a conflict or a malformed pattern, naming every one.
+//
+// A pattern is written as the engine's router writes one: segments after `/`, a segment `:name`
+// matching any one segment that is not empty and binding it to `name`, a last segment `*name`
+// matching the rest of the path, none of it or several segments, binding them to `name` joined by
+// `/`, and any other segment matching the request's segment of exactly that text. A request's
+// segments are its path's segments with their escapes decoded, as `ServerRequest.segments` gives
+// them, so `/caf%C3%A9` reaches the pattern `/café`, and `/a%2Fb` is one segment, `a/b`. A path's
+// trailing `/` is an empty last segment: `/users/` is not `/users`.
+
+import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, ServerRequest}
+
+// What runs around a handler: given the handler it covers, it answers the one that runs in its
+// place, calling the one it was given or answering without it.
+type Middleware = @sendable (Handler) -> Handler
+
+// A route as a router declares it, its pattern relative to wherever the router is mounted.
+private data Declared(method: string, pattern: string, handler: Handler)
+
+// A router mounted under `prefix`.
+private data Mount(prefix: string, router: Router)
+
+// A route as the whole tree has it: its method, its full pattern from the root, its handler as it
+// was declared, and the middleware covering it, outermost first.
+data Endpoint(method: string, pattern: string, handler: Handler, middleware: Vector[Middleware])
+
+impl Endpoint
+  // The handler with its middleware applied, the first of them outermost.
+  wrapped -> Handler = middleware.foldRight(handler, (m, h) -> m(h))
+
+// A router with no routes, no middleware and nothing mounted.
+router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware](), Vector.empty[Mount]())
+
+// A tree of routes: those this router declares, the middleware that covers them, and the routers
+// mounted under it. Every method answers a new router; the one it was called on is unchanged.
+class Router(
+    private val declared: Vector[Declared],
+    private val wraps: Vector[Middleware],
+    private val mounts: Vector[Mount]
+): Sendable
+  // The router with a route for `method`, a token such as `GET`, answering requests whose path
+  // matches `pattern`, which begins with `/`.
+  route(method: string, pattern: string, handler: Handler) -> Router =
+    Router(declared :+ Declared(method, pattern, handler), wraps, mounts)
+
+  // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
+  get(pattern: string, handler: Handler) -> Router = route("GET", pattern, handler)
+
+  // The router with a route for `POST`.
+  post(pattern: string, handler: Handler) -> Router = route("POST", pattern, handler)
+
+  // The router with a route for `PUT`.
+  put(pattern: string, handler: Handler) -> Router = route("PUT", pattern, handler)
+
+  // The router with a route for `PATCH`.
+  patch(pattern: string, handler: Handler) -> Router = route("PATCH", pattern, handler)
+
+  // The router with a route for `DELETE`.
+  delete(pattern: string, handler: Handler) -> Router = route("DELETE", pattern, handler)
+
+  // The router with a route for `HEAD`.
+  head(pattern: string, handler: Handler) -> Router = route("HEAD", pattern, handler)
+
+  // The router with a route for `OPTIONS`.
+  options(pattern: string, handler: Handler) -> Router = route("OPTIONS", pattern, handler)
+
+  // The router with `middleware` covering every route in its subtree: its own routes and those of
+  // every router mounted under it, whether declared before or after, and no route outside it. The
+  // middleware run in the order written, the first outermost, after any this router already has and
+  // inside any of the routers it is mounted in.
+  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts)
+
+  // The router with `child` mounted under `prefix`: each of `child`'s routes is reached at `prefix`
+  // followed by its pattern, a pattern of `/` at `prefix` itself. A prefix is `/`, mounting `child` at
+  // this router's own root, or begins with `/` and does not end with one, and may bind parameters
+  // with `:name` segments but holds no `*name` segment.
+  mount(prefix: string, child: Router) -> Router = Router(declared, wraps, mounts :+ Mount(prefix, child))
+
+  // Every route of the tree with its full pattern and the middleware covering it, in the order the
+  // tree declares them, a router's own routes before those mounted under it. A route whose method is
+  // not a token or whose pattern does not begin with `/`, and every route under a mount whose prefix
+  // is malformed, is left out; `compile` reports them.
+  endpoints() -> Vector[Endpoint]
+    val found = Buffer[Endpoint]()
+    collect("", Vector.empty[Middleware](), found, Buffer[RouteError]())
+    found.toVector
+
+  // The tree as one dispatch table, or every problem found in it. The table answers a request with
+  // the route of its method that matches its path most specifically, wherever in the tree each was
+  // declared and in whatever order. Of two patterns matching one path, the more specific is the one
+  // with the more specific segment at the first position where their segments differ in kind, read
+  // from the left: a literal segment is more specific than a `:name` segment, which is more
+  // specific than a `*name` segment, and a pattern that has ended is more specific than a `*name`
+  // segment matching nothing. Two patterns matching one path and alike in kind at every position
+  // match exactly the same paths, and are refused as a conflict when their method is the same, so
+  // the order is total over the routes that can compete for a request. A `HEAD` request no `HEAD`
+  // route matches is answered by the `GET` route that matches it.
+  //
+  // The problems are: a method that is not a token, a pattern that does not begin with `/`, an
+  // empty parameter name, a `*name` segment before a pattern's last, one name bound twice in one
+  // full pattern (its mount prefixes included), a malformed mount prefix, a route declared twice,
+  // and two routes of one method matching exactly the same paths. `errors` renders the `404` and
+  // `405` the table answers itself.
+  compile(errors: ErrorPage = plainError) -> Result[RouteTable, Vector[RouteError]]
+    val found = Buffer[Endpoint]()
+    val problems = Buffer[RouteError]()
+    collect("", Vector.empty[Middleware](), found, problems)
+    val leaves = Buffer[Leaf]()
+    var seen = HashMap.empty[string, Leaf]()
+    for e in found
+      parsed(e.pattern) match
+        Err(problem) -> problems.addOne(MalformedPattern(e.method, e.pattern, problem))
+        Ok(segs) ->
+          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)))
+          val key = e.method + " " + segs.map(shapeOf).mkString("/")
+          seen.get(key) match
+            Some(first) -> problems.addOne(conflict(e.method, first.pattern, e.pattern))
+            None ->
+              seen = seen.updated(key, leaf)
+              leaves.addOne(leaf)
+    if !problems.isEmpty then return Err(problems.toVector)
+    Ok(RouteTable(built(leaves.toVector, 0), found.toVector, errors))
+
+  // Adds this router's routes under `prefix` to `found`, covered by `outer` and then its own
+  // middleware, and those of the routers mounted under it; adds the problems that leave a route or a
+  // mount out to `problems`.
+  private collect(prefix: string, outer: Vector[Middleware], found: Buffer[Endpoint], problems: Buffer[RouteError])
+    val chain = outer ++ wraps
+    for d in declared
+      val full = joined(prefix, d.pattern)
+      if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
+      else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
+      else found.addOne(Endpoint(d.method, full, d.handler, chain))
+    for m in mounts
+      prefixProblem(m.prefix) match
+        Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
+        None -> m.router.collect(if m.prefix == "/" then prefix else prefix + m.prefix, chain, found, problems)
+
+// The problem naming two routes of `method` that match the same paths: the same route twice where
+// the patterns are the same text.
+private conflict(method: string, first: string, second: string) -> RouteError =
+  if first == second then DuplicateRoute(method, first) else SamePaths(method, first, second)
+
+// `pattern` under the full prefix `prefix`, a pattern of `/` giving the prefix itself.
+private joined(prefix: string, pattern: string) -> string =
+  if prefix.isEmpty then pattern else if pattern == "/" then prefix else prefix + pattern
+
+// Whether `method` is a token, as RFC 9110 § 5.6.2 defines one.
+private isToken(method: string) -> bool = !method.isEmpty && method.forall(isTokenChar)
+
+private isTokenChar(c: char) -> bool =
+  'a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' || "!#$%&'*+-.^_`|~".exists(t -> t == c)
+
+// A pattern's segment.
+private data Seg
+  // Matches a request's segment of exactly `text`.
+  Literal(text: string)
+  // Matches any one segment that is not empty, binding it to `name`.
+  Param(name: string)
+  // Matches the rest of the path, binding it to `name`.
+  Rest(name: string)
+
+private segmentOf(part: string) -> Seg =
+  if part.startsWith(":") then Param(part.slice(1, part.byteLength))
+  else if part.startsWith("*") then Rest(part.slice(1, part.byteLength))
+  else Literal(part)
+
+private isLiteral(seg: Seg) -> bool
+isLiteral(Literal(_)) = true
+isLiteral(_) = false
+
+private isParam(seg: Seg) -> bool
+isParam(Param(_)) = true
+isParam(_) = false
+
+private isRest(seg: Seg) -> bool
+isRest(Rest(_)) = true
+isRest(_) = false
+
+// The name a segment binds, `None` for a literal.
+private boundName(seg: Seg) -> Option[string]
+boundName(Literal(_)) = None
+boundName(Param(name)) = Some(name)
+boundName(Rest(name)) = Some(name)
+
+// A segment as the set of paths it matches sees it: a literal's text, `:` for any parameter and `*`
+// for any rest. A literal never begins with `:` or `*`, so the three cannot be mistaken.
+private shapeOf(seg: Seg) -> string
+shapeOf(Literal(text)) = text
+shapeOf(Param(_)) = ":"
+shapeOf(Rest(_)) = "*"
+
+private literalText(seg: Seg) -> string
+literalText(Literal(text)) = text
+literalText(_) = ""
+
+// The segments of a full pattern beginning with `/`, or what is wrong with it.
+private parsed(pattern: string) -> Result[Vector[Seg], PatternProblem]
+  val segs = pattern.split("/").drop(1).map(segmentOf)
+  val names = Buffer[string]()
+  for (seg, i) in segs.zipWithIndex
+    boundName(seg) match
+      Some("") -> return Err(EmptyParameterName)
+      Some(name) ->
+        if isRest(seg) && i < segs.length - 1 then return Err(RestNotLast(name))
+        if names.contains(name) then return Err(DuplicateParameter(name))
+        names.addOne(name)
+      None -> ()
+  Ok(segs)
+
+// What is wrong with a mount prefix, `None` where nothing is.
+private prefixProblem(prefix: string) -> Option[PatternProblem]
+  if prefix == "/" then return None
+  if !prefix.startsWith("/") then return Some(NoLeadingSlash)
+  if prefix.endsWith("/") then return Some(TrailingSlash)
+  for seg in prefix.split("/").drop(1).map(segmentOf)
+    seg match
+      Rest(name) -> if !name.isEmpty then return Some(RestInPrefix(name))
+      _ -> ()
+  parsed(prefix).err
+
+// What is wrong with a pattern or a mount prefix.
+data PatternProblem
+  // It does not begin with `/`.
+  NoLeadingSlash
+  // A mount prefix other than `/` ends with `/`.
+  TrailingSlash
+  // A `:` or `*` segment has no name after it.
+  EmptyParameterName
+  // A `*name` segment comes before the pattern's last.
+  RestNotLast(name: string)
+  // A mount prefix holds a `*name` segment.
+  RestInPrefix(name: string)
+  // The pattern binds `name` twice, counting its mount prefixes.
+  DuplicateParameter(name: string)
+
+impl PatternProblem
+  // A phrase saying what is wrong.
+  message -> string = self match
+    NoLeadingSlash -> "it does not begin with `/`"
+    TrailingSlash -> "it ends with `/`"
+    EmptyParameterName -> "a `:` or `*` segment has no name"
+    RestNotLast(name) -> s"its segment `*$name` is not its last"
+    RestInPrefix(name) -> s"a prefix cannot hold the segment `*$name`"
+    DuplicateParameter(name) -> s"it binds `$name` twice"
+
+impl Display for PatternProblem
+  display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
+
+// A problem `Router.compile` found. Each names the full pattern of every route it concerns, from the
+// root of the tree compiled.
+data RouteError
+  // A route's method is not a token.
+  BadMethod(method: string, pattern: string)
+  // A route's full pattern is malformed.
+  MalformedPattern(method: string, pattern: string, problem: PatternProblem)
+  // A router is mounted under a malformed prefix, `prefix` as written, inside the router reached at
+  // `at`; the routes under it are left out.
+  BadPrefix(at: string, prefix: string, problem: PatternProblem)
+  // The route of `method` and `pattern` is declared twice.
+  DuplicateRoute(method: string, pattern: string)
+  // Two routes of `method` match exactly the same paths, their patterns differing only in the names
+  // they bind.
+  SamePaths(method: string, first: string, second: string)
+
+impl Error for RouteError
+  message -> string = self match
+    BadMethod(method, pattern) -> s"`$method` is not an HTTP method, in the route of `$pattern`"
+    MalformedPattern(method, pattern, problem) -> s"the route $method `$pattern` is malformed: $problem"
+    BadPrefix(at, prefix, problem) -> s"the mount prefix `$prefix` under `$at` is malformed: $problem"
+    DuplicateRoute(method, pattern) -> s"the route $method `$pattern` is declared more than once"
+    SamePaths(method, first, second) -> s"the routes $method `$first` and $method `$second` match the same paths"
+
+impl Display for RouteError
+  display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
+
+// A compiled route: its method, full pattern and segments, its handler with its middleware applied,
+// and whether it binds any parameter.
+private data Leaf(method: string, pattern: string, segs: Vector[Seg], handler: Handler, binds: bool)
+
+private val noParams: Vector[(string, string)] = Vector.empty[(string, string)]()
+
+impl Leaf
+  // The parameters the route binds from `segments`, which its pattern matches.
+  bind(segments: Vector[string]) -> Vector[(string, string)]
+    if !binds then return noParams
+    val out = Buffer[(string, string)]()
+    for (seg, i) in segs.zipWithIndex
+      seg match
+        Literal(_) -> ()
+        Param(name) -> out.addOne((name, segments(i)))
+        Rest(name) -> out.addOne((name, segments.drop(i).mkString("/")))
+    out.toVector
+
+// A node of the trie, reached by the segments before it: the routes ending here by method, the
+// children by literal segment, the child by any parameter, and the routes whose `*name` segment
+// stands here, by method.
+private data Node(
+    ends: HashMap[string, Leaf],
+    literals: HashMap[string, Node],
+    param: Option[Node],
+    rests: HashMap[string, Leaf]
+)
+
+// The trie of `leaves`, whose segments before `depth` are those leading to it.
+private built(leaves: Vector[Leaf], depth: int) -> Node
+  val ends = leaves.filter(l -> l.segs.length == depth)
+  val deeper = leaves.filter(l -> l.segs.length > depth)
+  val params = deeper.filter(l -> isParam(l.segs(depth)))
+  val literals = deeper.filter(l -> isLiteral(l.segs(depth))).groupBy(l -> literalText(l.segs(depth)))
+  Node(
+    byMethod(ends),
+    HashMap.from(literals).mapValues(group -> built(group, depth + 1)),
+    if params.isEmpty then None else Some(built(params, depth + 1)),
+    byMethod(deeper.filter(l -> isRest(l.segs(depth))))
+  )
+
+private byMethod(leaves: Vector[Leaf]) -> HashMap[string, Leaf] = HashMap.from(leaves.map(l -> (l.method, l)))
+
+// The most specific route of `method` under `node` matching `segments` from `at`: a literal child
+// tried first, then the parameter child, then a route ending here or a `*name` route standing here.
+private find(node: Node, segments: Vector[string], at: int, method: string) -> Option[Leaf]
+  if at == segments.length
+    node.ends.get(method) match
+      Some(leaf) -> return Some(leaf)
+      None -> ()
+  else
+    val segment = segments(at)
+    node.literals.get(segment) match
+      Some(child) ->
+        find(child, segments, at + 1, method) match
+          Some(leaf) -> return Some(leaf)
+          None -> ()
+      None -> ()
+    if !segment.isEmpty
+      node.param match
+        Some(child) ->
+          find(child, segments, at + 1, method) match
+            Some(leaf) -> return Some(leaf)
+            None -> ()
+        None -> ()
+  node.rests.get(method)
+
+// Adds to `into` the method of every route under `node` matching `segments` from `at`.
+private gather(node: Node, segments: Vector[string], at: int, into: Buffer[string])
+  if at == segments.length
+    for (method, _) in node.ends
+      into.addOne(method)
+  else
+    val segment = segments(at)
+    node.literals.get(segment) match
+      Some(child) -> gather(child, segments, at + 1, into)
+      None -> ()
+    if !segment.isEmpty
+      node.param match
+        Some(child) -> gather(child, segments, at + 1, into)
+        None -> ()
+  for (method, _) in node.rests
+    into.addOne(method)
+
+// How a table answers a request.
+data Dispatch
+  // The route of `pattern` matched: `handler` is its handler with its middleware applied, and
+  // `params` what its pattern binds, in the order the pattern binds them.
+  Matched(pattern: string, handler: Handler, params: Vector[(string, string)])
+  // Routes match the path, but none for the request's method: `allow` names their methods in
+  // alphabetical order, `HEAD` among them wherever `GET` is.
+  MethodNotAllowed(allow: Vector[string])
+  // No route matches the path.
+  NotFound
+
+// A compiled tree of routes: what `Router.compile` answers. Its `handle` is a `Handler`, given to
+// the engine's `serve` to answer every request by the tree; `endpoints` lists the routes it holds.
+class RouteTable(private val root: Node, val endpoints: Vector[Endpoint], private val errors: ErrorPage): Sendable
+  // How the table answers `request`, by its method and its decoded segments.
+  dispatch(request: ServerRequest) -> Dispatch = dispatch(request.method, request.segments)
+
+  // How the table answers a request of `method` whose path has the decoded `segments`.
+  dispatch(method: string, segments: Vector[string]) -> Dispatch = chosen(method, segments) match
+    Some(leaf) -> Matched(leaf.pattern, leaf.handler, leaf.bind(segments))
+    None ->
+      val into = Buffer[string]()
+      gather(root, segments, 0, into)
+      if into.isEmpty then NotFound
+      else
+        if into.contains("GET") && !into.contains("HEAD") then into.addOne("HEAD")
+        MethodNotAllowed(into.toVector.distinct.sorted)
+
+  // The response to `request`: the matched route's, given the request with its parameters bound
+  // and its `route` the route's full pattern; otherwise `404`, or `405` with an `Allow` header,
+  // rendered by the table's error page.
+  handle(request: ServerRequest) -> Response = dispatch(request) match
+    Matched(pattern, handler, params) -> handler(request.routed(pattern, params))
+    MethodNotAllowed(allow) -> rendered(errors, 405).withHeader("Allow", allow.mkString(", "))
+    NotFound -> rendered(errors, 404)
+
+  private chosen(method: string, segments: Vector[string]) -> Option[Leaf] = find(root, segments, 0, method) match
+    Some(leaf) -> Some(leaf)
+    None -> if method == "HEAD" then find(root, segments, 0, "GET") else None
+
+// `page`'s rendering of `status`, carrying that status whatever `page` answered.
+private rendered(page: ErrorPage, status: int) -> Response
+  val r = page(status)
+  Response(status, reasonPhrase(status), r.headers, r.body, r.streamed)
