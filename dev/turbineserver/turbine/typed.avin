@@ -21,16 +21,9 @@ module dev.turbineserver.turbine
 // a `RouteData` field, so a router means the same wherever it is mounted.
 
 import avin.net.http.{
-  BodyReader,
-  FromParam,
-  Handler,
-  Invalid,
-  Missing,
-  ParamError,
-  Response,
-  ServerRequest,
-  streamedBodyLimit
+  BodyReader, FromParam, Handler, Invalid, Missing, ParamError, Response, ServerRequest, streamedBodyLimit
 }
+
 import avin.uuid.Uuid
 
 // What an input is read from.
@@ -66,7 +59,9 @@ trait Input
   static bodies() -> Vector[Source] = Vector.empty[Source]()
 
 // The source itself where it reads the body, none otherwise.
-private bodyOf(s: Source) -> Vector[Source] = if s == FromBody || s == FromStream then Vector(s) else Vector.empty[Source]()
+private bodyOf(
+    s: Source
+) -> Vector[Source] = if s == FromBody || s == FromStream then Vector(s) else Vector.empty[Source]()
 
 // The route parameter `name` read as a `T`, or a `400` naming it.
 private pathValue[T: FromParam](r: ServerRequest, name: string) -> Result[T, Response] =
@@ -174,7 +169,9 @@ trait RouteData: Input
 derive RouteData for T
   static source() -> Source = FromRequest
   static read(r: ServerRequest, param: string) -> Result[T, Response] = T.build(FieldReader(r, 0))
-  static named() -> Vector[(string, Source)] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).named
+  static named() -> Vector[(string, Source)] = T.walkShape(
+    FieldCheck(T.shape().name, Vector(), Vector(), Vector())
+  ).named
   static problems() -> Vector[HandlerProblem] =
     T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).problems
   static bodies() -> Vector[Source] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).bodies
@@ -322,12 +319,22 @@ private slots(pattern: string, sources: Vector[Source]) -> Vector[string]
     else out.addOne("")
   out.toVector
 
-private reads1[A: Input]() -> Reads = Reads(Vector(A.source()), A.named(), A.problems(), bodyOf(A.source()) ++ A.bodies())
+private reads1[A: Input]() -> Reads = Reads(
+  Vector(A.source()),
+  A.named(),
+  A.problems(),
+  bodyOf(A.source()) ++ A.bodies()
+)
 
 private typed[O: Reply](pattern: string, @sendable h: () -> O) -> Typed =
   Typed(
     _ -> h().toReply(),
-    Reads(Vector.empty[Source](), Vector.empty[(string, Source)](), Vector.empty[HandlerProblem](), Vector.empty[Source]())
+    Reads(
+      Vector.empty[Source](),
+      Vector.empty[(string, Source)](),
+      Vector.empty[HandlerProblem](),
+      Vector.empty[Source]()
+    )
   )
 
 private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typed

@@ -14,7 +14,6 @@ middleware or mount on each line: `get`, `post`, `put`, `patch`, `delete`, `head
 router, and `scope(prefix)` followed by a block of its own declares a router mounted at that prefix:
 
 ```avin
-import avin.net.http
 import avin.net.http.{Response, ServerRequest}
 import dev.turbineserver.turbine.{get, mount, router, scope}
 
@@ -36,7 +35,7 @@ val app = router
 
 main()
   val table = app.compile().ok.get
-  val server = http.serve("127.0.0.1", 8080, table.handle).ok.get
+  val server = table.serve("127.0.0.1", 8080).ok.get
   server.join()
 ```
 
@@ -215,6 +214,49 @@ leaves the peer as the client. From any other peer the forwarding headers are re
 the root, so it covers the table's `404` and `405` too, and before anything that sets a body
 decoding.
 
+### Streamed request bodies
+
+A route's request body is read whole before its handler is called, within the server's
+`maxBodyBytes` (1 MiB unless given). A route declared with `streaming(method, pattern, handler)`
+streams it instead: the server calls the handler as soon as the request's head is read, the body
+still on the connection, and the handler reads it through `bodyReader`, a piece at a time, within
+the limit it gives there. A typed handler streams its route by taking a `BodyStream`, whose `reader`
+is that reader:
+
+```avin
+import avin.net.http.{Response, ServerRequest}
+import dev.turbineserver.turbine.{BodyStream, get, post, router, streaming}
+
+// An upload of up to 1 GiB, read 64 KiB at a time and never held whole.
+received(r: ServerRequest) -> Response
+  val body = r.bodyReader(1073741824)
+  var total = 0
+  loop
+    val piece = body.read(65536) match
+      Ok(bytes) -> bytes
+      Err(e) -> return Response.text(400, s"$e\n")
+    if piece.isEmpty then return Response.text(200, s"${r.param("name")}: $total bytes")
+    total += piece.length
+
+val uploads = router
+  streaming("PUT", "/files/:name", received)
+  post("/sizes", (s: BodyStream) -> s"${s.reader().readAll().ok.get.length} bytes")
+  get("/files", _ -> Response.text(200, "the files"))
+```
+
+As a builder, `router().streaming("PUT", "/files/:name", received)`.
+
+The compiled table decides which requests stream, choosing the route from the request's head exactly
+as it dispatches: mounts, prefixes, specificity and the `GET` route a `HEAD` request takes all decide
+it, and a request the table answers `404` or `405` is read whole. `table.serve(host, port, …)` serves
+the table with the engine's `serve`, each setting as `serve` takes it, giving it the table's
+`streamsBody`; serving `table.handle` with the engine's `serve` directly reads every body whole
+unless it is given `streamsBody = table.streamsBody` too.
+
+A streamed route's `body` is empty, so a middleware that reads `r.body` reads nothing on one. A
+typed handler that reads the body both whole (an add-on's body input) and as it arrives, or as it
+arrives in two inputs, is a `RouteError` of `compile`, a route data field among its inputs counted.
+
 ### Compiling
 
 `compile()` walks the tree once into a `RouteTable`, a segment trie that answers each request
@@ -223,6 +265,7 @@ two routes of one method matching exactly the same paths (`/users/:id` and `/use
 declared twice, an empty parameter name, a `*name` segment before the last, a name bound twice in
 one pattern (its mount prefixes counted), a pattern not beginning with `/`, a method that is not a
 token, and a malformed mount prefix. Each problem is a `RouteError` naming the full patterns of the
-routes it concerns. The table's `handle` is the `Handler` the engine's `serve` takes; its
-`dispatch` says how it would answer a request without running a handler, and `endpoints` lists every
-route with its full pattern and middleware.
+routes it concerns. The table's `serve` and `serveUnix` serve it; its `handle` is the `Handler`
+the engine's `serve` takes and its `streamsBody` that `serve`'s `streamsBody`; its `dispatch` says how
+it would answer a request without running a handler, and `endpoints` lists every route with its full
+pattern, its middleware and whether it streams its body.

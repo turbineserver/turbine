@@ -33,7 +33,7 @@ val readmeBuiltApp = router()
 @test("the README's first example: the users router mounted and served, `/me` beating `/:id`")
 readmeServe()
   val table = readmeApp.compile().ok.get
-  val server = http.serve("127.0.0.1", 0, table.handle).ok.get
+  val server = table.serve("127.0.0.1", 0).ok.get
   defer server.shutdown()
   val base = s"http://127.0.0.1:${server.port()}"
   assertEq(http.get(base + "/health").ok.get.text, "ok")
