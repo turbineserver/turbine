@@ -93,8 +93,9 @@ router. The builder form takes the same handlers: `router().get("/users/:id", (i
 
 Other inputs take no position:
 
-- `ServerRequest` is the whole request, as a raw handler has it. A handler taking the request
-  alone is the raw form, and answers a `Response`.
+- `ServerRequest` is the whole request, as a raw handler has it. A lambda taking the request alone
+  answers a `Response` as a raw handler, or any other `Reply` through the typed form:
+  `get("/x", (r: ServerRequest) -> "x")`.
 - `PathRest` reads a last `*name` parameter: `get("/files/*rest", (rest: PathRest) -> rest.text)`.
 - A type that `derives Query` reads its fields from the query string by name, a field the query does
   not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`.

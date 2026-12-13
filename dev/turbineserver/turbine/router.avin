@@ -15,7 +15,7 @@ module dev.turbineserver.turbine
 // them, so `/caf%C3%A9` reaches the pattern `/café`, and `/a%2Fb` is one segment, `a/b`. A path's
 // trailing `/` is an empty last segment: `/users/` is not `/users`.
 
-import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, ServerRequest}
+import avin.net.http.{ErrorPage, Handler, plainError, rendered, Response, ServerRequest}
 
 // What runs around a handler: given the handler it covers, it answers the one that runs in its
 // place, calling the one it was given or answering without it.
@@ -594,8 +594,3 @@ class RouteTable(
   private chosen(method: string, segments: Vector[string]) -> Option[Leaf] = find(root, segments, 0, method) match
     Some(leaf) -> Some(leaf)
     None -> if method == "HEAD" then find(root, segments, 0, "GET") else None
-
-// `page`'s rendering of `status`, carrying that status whatever `page` answered.
-private rendered(page: ErrorPage, status: int) -> Response
-  val r = page(status)
-  Response(status, reasonPhrase(status), r.headers, r.body, r.streamed)
