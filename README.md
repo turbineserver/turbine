@@ -325,6 +325,61 @@ A streamed route's `body` is empty, so a middleware that reads `r.body` reads no
 typed handler that reads the body both whole (an add-on's body input) and as it arrives, or as it
 arrives in two inputs, is a `RouteError` of `compile`, a route data field among its inputs counted.
 
+### Testing
+
+`TestClient` in `dev.turbineserver.turbine.testing` asks a compiled table for responses in one call,
+with no `ServerRequest` built by hand. `TestClient(table)` answers in-process through the table's
+`handle`; `TestClient.served(table)` serves the table on an ephemeral port of `127.0.0.1` and sends
+each request over a connection, and `close` stops it:
+
+```avin
+import avin.net.http.{Response, ServerRequest}
+import dev.turbineserver.turbine.{ErrorFormat, errorFormat, get, post, router, StatusError}
+import dev.turbineserver.turbine.testing.TestClient
+
+// Errors as one line, `error 404: no note 2`.
+val oneLine: ErrorFormat = (e, _) -> Response.text(e.status, s"error ${e.status}: ${e.detail}")
+
+// A handler with a bug.
+crash() -> string = fail("the cache is gone")
+
+val notes = router
+  errorFormat(oneLine)
+  get(
+    "/notes/:id",
+    (id: long) -> if id == 1 then Ok("milk") else Err[string, StatusError](StatusError(404, s"no note $id"))
+  )
+  post("/notes", (r: ServerRequest) -> Response.json(201, r.text))
+  get("/crash", () -> crash())
+
+@test("notes answer, refuse and trap in the format they set")
+notesAnswer()
+  val client = TestClient(notes.compile().ok.get)
+  assertEq(client.get("/notes/1").text, "milk")
+  assertEq(client.get("/notes/2").text, "error 404: no note 2")
+  assertEq(client.request("POST", "/notes").json("{\"text\":\"eggs\"}").send().status, 201)
+  assertEq(client.request("GET", "/notes/1").header("Accept", "text/plain").query("v", "2").send().status, 200)
+  val served = TestClient.served(notes.compile().ok.get)
+  defer served.close()
+  assertEq(served.get("/crash").text, "error 500: ")
+```
+
+Each verb has its call (`get`, `head`, `delete`, `options`, and `post`, `put` and `patch` with a body
+and its type); `request(method, target)` builds any request, adding `header`, `query` (encoded),
+`body` (text or bytes, with its type), `json`, `form` and `remote`, the client's address, then
+`send`s it. Every call answers the engine's `Response`. Neither client follows a redirect or
+decompresses a body, and both keep the cookies responses set and send them with the requests after,
+unless made with `cookies = false`.
+
+An in-process request comes from `127.0.0.1`, or the address `remote` names, with a `Host` and a
+`Content-Length` where it gives none, as a served one does, and a `HEAD` is answered without its body.
+What only a server can do, the in-process client refuses, trapping with a message naming
+`TestClient.served`: a route streaming its request body, a streamed response, and the `500` a
+trapping handler is answered with, which the server's failure observers render (in-process, the
+handler's trap traps the test). The served client answers exactly as a deployed server does, the
+answers the server makes itself (`413` past `maxBodyBytes`, which `served` takes) included; its
+requests all come from `127.0.0.1`. Decoding a JSON response into a type is the `json-body` add-on's.
+
 ### Compiling
 
 `compile()` walks the tree once into a `RouteTable`, a segment trie that answers each request

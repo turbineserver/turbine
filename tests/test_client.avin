@@ -1,0 +1,256 @@
+module tests
+
+// The test client: every request method and builder step, in-process and served, the request as a
+// handler sees it, a custom error format, `HEAD`, a trapping handler, streamed routes and responses,
+// JSON in and out, cookies kept across calls, and what an in-process client refuses.
+
+import avin.net.http.{BodyWriter, Handler, Response}
+import dev.turbineserver.turbine.{BodyStream, ErrorFormat, errorFormat, get, Middleware, router, Router, StatusError}
+import dev.turbineserver.turbine.testing.TestClient
+
+// A handler answering what it was given: method, target, the route's parameters, body and content type.
+val echo: Handler = r -> Response.text(
+  200,
+  s"${r.method} ${r.target} ${r.params.map((k, v) -> s"$k=$v").mkString(",")} [${r.text}] ${r.header("Content-Type").getOrElse("-")}"
+)
+
+// A handler answering the header named by its route's `name`, or `-`.
+val headerOf: Handler = r -> Response.text(200, r.header(r.param("name")).getOrElse("-"))
+
+// A router answering every verb by `echo`, and a few routes of its own.
+val echoes: Router = router().get("/e/:id", echo).post("/e/:id", echo).put("/e/:id", echo).patch("/e/:id", echo).delete(
+  "/e/:id",
+  echo
+).options("/e/:id", echo).get("/h/:name", headerOf).get("/remote", r -> Response.text(200, r.remote.getOrElse("-"))).get(
+  "/query",
+  r -> Response.text(200, r.queryParams.map((k, v) -> s"$k=$v").mkString("&"))
+).post("/form", r -> Response.text(200, r.form().ok.get.value("name").getOrElse("-")))
+
+// A format answering `fmt status detail`.
+val oneLine: ErrorFormat = (e, _) -> Response.text(e.status, s"fmt ${e.status} ${e.detail}".trim)
+
+// A response's status and body.
+said(r: Response) -> string = s"${r.status} ${r.text}"
+
+@test("each request method sends its verb, target and body, in-process and served")
+methods()
+  for client in [TestClient(compiled(echoes)), TestClient.served(compiled(echoes))]
+    defer client.close()
+    assertEq(said(client.get("/e/1?x=2")), "200 GET /e/1?x=2 id=1 [] -")
+    assertEq(said(client.delete("/e/2")), "200 DELETE /e/2 id=2 [] -")
+    assertEq(said(client.options("/e/3")), "200 OPTIONS /e/3 id=3 [] -")
+    assertEq(said(client.post("/e/4", "hi")), "200 POST /e/4 id=4 [hi] text/plain; charset=utf-8")
+    assertEq(said(client.put("/e/5", "<a/>", "application/xml")), "200 PUT /e/5 id=5 [<a/>] application/xml")
+    assertEq(said(client.patch("/e/6", "p")), "200 PATCH /e/6 id=6 [p] text/plain; charset=utf-8")
+    assertEq(said(client.request("PUT", "/e/7").send()), "200 PUT /e/7 id=7 [] -")
+    val head = client.head("/e/8")
+    assertEq(
+      s"${head.status} ${head.body.length} ${head.header("Content-Type").getOrElse("-")}",
+      "200 0 text/plain; charset=utf-8"
+    )
+
+@test("the builder adds headers in order, query parameters encoded, and a body of any type")
+builder()
+  for client in [TestClient(compiled(echoes)), TestClient.served(compiled(echoes))]
+    defer client.close()
+    assertEq(client.request("GET", "/h/X-A").header("X-A", "1").header("X-B", "2").send().text, "1")
+    assertEq(client.request("GET", "/query").query("a", "1").query("b c", "d&e").send().text, "a=1&b c=d&e")
+    assertEq(client.request("GET", "/query?z=0").query("a", "é").send().text, "z=0&a=é")
+    assertEq(client.request("GET", "/query?").query("a", "1").send().text, "a=1")
+    assertEq(client.request("GET", "/query?z=0&").query("a", "1").send().text, "z=0&a=1")
+    assertEq(
+      client.request("POST", "/e/1").body("hi".utf8, "application/octet-stream").send().text,
+      "POST /e/1 id=1 [hi] application/octet-stream"
+    )
+    assertEq(
+      client.request("POST", "/e/1").json("{\"a\":1}").send().text,
+      "POST /e/1 id=1 [{\"a\":1}] application/json"
+    )
+    assertEq(client.request("POST", "/form").form([("name", "Ada Lovelace"), ("x", "&")]).send().text, "Ada Lovelace")
+
+@test("a body replaces the request's `Content-Type` rather than adding a second")
+oneContentType()
+  val client = TestClient(
+    compiled(
+      router().post(
+        "/n",
+        r -> Response.text(200, s"${r.headers.filter(h -> h.0.equalsIgnoreCase("Content-Type")).length}")
+      )
+    )
+  )
+  assertEq(client.request("POST", "/n").header("content-type", "text/plain").json("1").send().text, "1")
+  assertEq(client.request("POST", "/n").json("1").body("x", "text/csv").send().text, "1")
+
+@test("an in-process request comes from 127.0.0.1 with a `Host` and a `Content-Length`, as a served one does")
+asServed()
+  val client = TestClient(compiled(echoes))
+  assertEq(client.get("/remote").text, "127.0.0.1")
+  assertEq(client.request("GET", "/remote").remote("10.1.2.3").send().text, "10.1.2.3")
+  assertEq(client.get("/h/Host").text, "localhost")
+  assertEq(client.request("GET", "/h/Host").header("Host", "api.example").send().text, "api.example")
+  assertEq(client.get("/h/Content-Length").text, "-")
+  assertEq(client.request("GET", "/h/Content-Length").body("", "text/plain").send().text, "-")
+  assertEq(client.request("GET", "/h/Content-Length").body("four", "text/plain").send().text, "4")
+  val served = TestClient.served(compiled(echoes))
+  defer served.close()
+  assertEq(served.get("/remote").text, "127.0.0.1")
+  assertEq(served.request("GET", "/remote").remote("127.0.0.1").send().text, "127.0.0.1")
+  assertEq(served.get("/h/Host").text, served.origin.slice(7, served.origin.byteLength))
+  assert(served.isServed)
+  assert(!client.isServed)
+  assertEq(client.origin, "http://localhost")
+
+@test("a served client traps on a request from another address", should_trap: "come from 127.0.0.1, not 10.0.0.1")
+servedRemote()
+  val served = TestClient.served(compiled(echoes))
+  defer served.close()
+  _ = served.request("GET", "/remote").remote("10.0.0.1").send()
+
+@test("typed input that does not read and the table's 404 and 405 are rendered by the error format in scope")
+errorFormats()
+  val table = compiled(
+    router().errorFormat(oneLine).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string])
+  )
+  for client in [TestClient(table), TestClient.served(table)]
+    defer client.close()
+    assertEq(said(client.get("/users/7")), "200 user 7")
+    assertEq(said(client.get("/users/x")), "400 fmt 400 the route parameter `id` is `x`, which is not a long")
+    assertEq(said(client.get("/maybe")), "404 fmt 404")
+    assertEq(said(client.get("/nothing")), "404 fmt 404")
+    val refused = client.post("/maybe", "")
+    assertEq(s"${said(refused)} ${refused.header("Allow").getOrElse("-")}", "405 fmt 405 GET, HEAD")
+    val head = client.head("/nothing")
+    assertEq(s"${head.status} ${head.body.length}", "404 0")
+
+@test("a served client answers a trapping handler with its format's 500, every observer seeing it")
+trapping()
+  val marked: Middleware = next -> r ->
+    r.onFailed((_, response) -> response.withHeader("X-Observed", "yes"))
+    next(r)
+  val client = TestClient.served(
+    compiled(router().use(marked).errorFormat(oneLine).get("/boom", _ -> fail("a secret")))
+  )
+  defer client.close()
+  val r = client.get("/boom")
+  assertEq(said(r), "500 fmt 500")
+  assertEq(r.header("X-Observed"), Some("yes"))
+  assertEq(said(client.get("/nothing")), "404 fmt 404")
+
+@test("an in-process client traps where its handler does", should_trap: "a secret")
+trappingInProcess()
+  _ = TestClient(compiled(router().get("/boom", _ -> fail("a secret")))).get("/boom")
+
+// Streamed routes: an upload counted as it arrives, a typed one, and a response streamed in pieces.
+val streamedRoutes: Router = router().streaming("PUT", "/files/:name", r -> Response.text(200, s"${r.bodyStreamed} ${r.bodyReader().readAll().ok.get.length}")).post(
+  "/sizes",
+  (s: BodyStream) -> s"${s.reader().readAll().ok.get.length} bytes"
+).get("/count", _ -> Response.stream(200, "text/plain", counting))
+
+// Writes `1 2 3 `, each number a write of its own.
+counting(w: BodyWriter)
+  for i in 0 ..< 3
+    _ = w.write(s"${i + 1} ")
+
+@test("a served client streams a route's request body past the buffered limit, and reads a streamed response")
+streamedServed()
+  val client = TestClient.served(compiled(streamedRoutes), maxBodyBytes = 16)
+  defer client.close()
+  val big = "u".repeat(5000)
+  assertEq(said(client.put("/files/a.bin", big)), "200 true 5000")
+  assertEq(said(client.post("/sizes", big)), "200 5000 bytes")
+  assertEq(said(client.get("/count")), "200 1 2 3 ")
+  assertEq(client.head("/count").body.length, 0)
+  // A request the table answers `404` is read whole, so the server's own `413` answers it first.
+  assertEq(client.post("/e", big).status, 413)
+
+@test(
+    "an in-process client refuses a route streaming its request body",
+    should_trap: "test it with `TestClient.served`"
+)
+streamedRequestInProcess()
+  _ = TestClient(compiled(streamedRoutes)).put("/files/a.bin", "u")
+
+@test("an in-process client refuses a streamed response", should_trap: "is answered with a streamed body")
+streamedResponseInProcess()
+  _ = TestClient(compiled(streamedRoutes)).get("/count")
+
+@test("an in-process `HEAD` of a streamed response is answered without its body")
+streamedHeadInProcess()
+  val head = TestClient(compiled(streamedRoutes)).head("/count")
+  assertEq(s"${head.status} ${head.body.length} ${head.streamed.isDefined}", "200 0 false")
+
+@test("JSON goes in as a body of type `application/json` and comes out as the handler wrote it")
+json()
+  val table = compiled(router().post("/users", r ->
+    if r.header("Content-Type") == Some("application/json") then Response.json(201, s"{\"got\":${r.text}}")
+    else Response.text(415, "no")))
+  for client in [TestClient(table), TestClient.served(table)]
+    defer client.close()
+    val r = client.request("POST", "/users").json("{\"name\":\"ada\"}").send()
+    assertEq(
+      s"${said(r)} ${r.header("Content-Type").getOrElse("-")}",
+      "201 {\"got\":{\"name\":\"ada\"}} application/json"
+    )
+    assertEq(client.post("/users", "{}").status, 415)
+
+// A router setting a cookie at `/login`, clearing it at `/logout`, and answering the `Cookie` header
+// it is sent at `/me`.
+val sessions: Router = router().post("/login", _ -> Response.text(200, "in").withHeader("Set-Cookie", "sid=abc; Path=/").withHeader("Set-Cookie", "theme=dark; Path=/")).post("/logout", _ -> Response.text(200, "out").withHeader("Set-Cookie", "sid=; Path=/; Max-Age=0")).get(
+  "/me",
+  r -> Response.text(200, r.headers.filter(h -> h.0.equalsIgnoreCase("Cookie")).map(h -> h.1).mkString(" | "))
+)
+
+@test("cookies a response sets are sent with the requests after, until they are cleared")
+cookies()
+  for client in [TestClient(compiled(sessions)), TestClient.served(compiled(sessions))]
+    defer client.close()
+    assertEq(client.get("/me").text, "")
+    _ = client.post("/login", "")
+    assertEq(client.get("/me").text, "sid=abc; theme=dark")
+    assertEq(client.request("GET", "/me").header("Cookie", "mine=1").send().text, "mine=1 | sid=abc; theme=dark")
+    assertEq(client.cookies.map(j -> j.size), Some(2))
+    _ = client.post("/logout", "")
+    assertEq(client.get("/me").text, "theme=dark")
+
+@test("a client made with `cookies = false` keeps none")
+noCookies()
+  for client in [
+    TestClient(compiled(sessions), cookies = false),
+    TestClient.served(compiled(sessions), cookies = false)
+  ]
+    defer client.close()
+    _ = client.post("/login", "")
+    assertEq(client.get("/me").text, "")
+    assert(client.cookies.isEmpty)
+
+@test("a redirect is answered as it is, not followed")
+redirects()
+  val table = compiled(
+    router().get(
+      "/old",
+      _ -> Response.empty(302).withHeader("Location", "/new")
+    ).get("/new", _ -> Response.text(200, "new"))
+  )
+  for client in [TestClient(table), TestClient.served(table)]
+    defer client.close()
+    val r = client.get("/old")
+    assertEq(s"${r.status} ${r.header("Location").getOrElse("-")}", "302 /new")
+
+@test("an error a handler answers as a value reaches the client with its headers")
+signalled()
+  val table = compiled(
+    router().errorFormat(oneLine).get(
+      "/slow",
+      () -> Err[string, StatusError](StatusError(429, "slow down").withHeader("Retry-After", "30"))
+    )
+  )
+  for client in [TestClient(table), TestClient.served(table)]
+    defer client.close()
+    val r = client.get("/slow")
+    assertEq(s"${said(r)} ${r.header("Retry-After").getOrElse("-")}", "429 fmt 429 slow down 30")
+
+@test("closing an in-process client does nothing, and it answers after")
+closeInProcess()
+  val client = TestClient(compiled(echoes))
+  client.close()
+  assertEq(client.get("/remote").text, "127.0.0.1")

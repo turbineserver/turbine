@@ -1,0 +1,204 @@
+module dev.turbineserver.turbine.testing
+
+// A client for testing a compiled `RouteTable`: a test asks it for a response in one call, or builds a
+// request with headers, a query, a body and the client's address, and reads the engine's own `Response`.
+//
+// A `TestClient(table)` answers in-process, giving each request to the table's `handle` with no socket,
+// as the server would give it: from `127.0.0.1` unless the request names another address, with a
+// `Host` and, for a body, a `Content-Length`, where the request gives none. A `HEAD` is answered without
+// its body. What only a server can do it refuses, trapping with a message naming
+// `TestClient.served`, rather than answer what the server would not: a request whose route streams its
+// body and a streamed response, whose bodies only a connection carries. A handler that traps traps the
+// test, since only a server runs the failure observers that render its `500`. The server's own headers
+// (`Date`, `Content-Length` and `Connection` on a response) are not added.
+//
+// A `TestClient.served(table)` serves the table on an ephemeral port of the loopback interface with
+// `RouteTable.serve` and sends each request over a connection of its own, so it answers exactly as a
+// deployed server does: a trapped handler's `500` rendered by its format and seen by every failure
+// observer, streamed bodies both ways, the answers the server makes itself (`413` past `maxBodyBytes`)
+// and the headers it writes. Its requests all come from `127.0.0.1`. `close` stops the server.
+//
+// Neither client follows a redirect or decompresses a body: the response is the one the table made.
+// Both keep the cookies responses set, by `CookieJar`'s rules, and send them with the requests after,
+// unless made with `cookies = false`.
+
+import avin.net.{TcpServer, Url}
+import avin.net.http.{Client, CookieJar, Request, Response, ServerRequest}
+import dev.turbineserver.turbine.RouteTable
+
+object TestClient
+  // A client answering in-process by `table`'s `handle`, keeping cookies unless `cookies` is false.
+  apply(table: RouteTable, cookies: bool = true) -> TestClient = TestClient(table, server = None, jar = jarOf(cookies))
+
+  // A client of `table` served on an ephemeral port of `127.0.0.1` by `RouteTable.serve`, reading
+  // buffered bodies within `maxBodyBytes` as the server's setting of that name does, keeping cookies
+  // unless `cookies` is false. Traps where the table cannot be served.
+  served(table: RouteTable, maxBodyBytes: int = 1048576, cookies: bool = true) -> TestClient =
+    table.serve("127.0.0.1", 0, maxBodyBytes = maxBodyBytes) match
+      Ok(server) -> TestClient(table, server = Some(server), jar = jarOf(cookies))
+      Err(e) -> fail(s"the table cannot be served for testing: ${e.message}")
+
+  private jarOf(cookies: bool) -> Option[CookieJar] = if cookies then Some(CookieJar()) else None
+
+// A client of one compiled table, in-process or served (see the module's description). Every request
+// method answers the table's response; a request that gets none, a served table having gone, traps.
+class TestClient private (
+    private val table: RouteTable,
+    private val server: Option[TcpServer],
+    private val jar: Option[CookieJar]
+)
+  private val wire = Client(maxRedirects = 0, maxResponseBytes = long.MaxValue, keepAlive = false)
+
+  // Where the requests go: the served table's address, or `http://localhost` in-process, the origin
+  // cookies are kept for.
+  val origin: string = server match
+    Some(s) -> s"http://127.0.0.1:${s.port()}"
+    None -> "http://localhost"
+
+  // Whether the table is served on a port rather than answered in-process.
+  isServed -> bool = server.isDefined
+
+  // The cookies kept from the responses so far, `None` for a client made with `cookies = false`.
+  cookies -> Option[CookieJar] = jar
+
+  // The response to `GET target`, a path beginning with `/` and an optional query.
+  get(target: string) -> Response = request("GET", target).send()
+
+  // The response to `HEAD target`, without a body.
+  head(target: string) -> Response = request("HEAD", target).send()
+
+  // The response to `DELETE target`.
+  delete(target: string) -> Response = request("DELETE", target).send()
+
+  // The response to `OPTIONS target`.
+  options(target: string) -> Response = request("OPTIONS", target).send()
+
+  // The response to `POST target` carrying `body`, as UTF-8, of `contentType`.
+  post(target: string, body: string, contentType: string = "text/plain; charset=utf-8") -> Response =
+    request("POST", target).body(body, contentType).send()
+
+  // The response to `PUT target` carrying `body`, as UTF-8, of `contentType`.
+  put(target: string, body: string, contentType: string = "text/plain; charset=utf-8") -> Response =
+    request("PUT", target).body(body, contentType).send()
+
+  // The response to `PATCH target` carrying `body`, as UTF-8, of `contentType`.
+  patch(target: string, body: string, contentType: string = "text/plain; charset=utf-8") -> Response =
+    request("PATCH", target).body(body, contentType).send()
+
+  // A request of `method` for `target` with no headers and no body, which its `send` sends by this
+  // client.
+  request(method: string, target: string) -> TestRequest =
+    TestRequest(self, method, target, Vector.empty[(string, string)](), Array.empty[byte](), None)
+
+  // The response to `request`, with the cookies kept for its URL sent in one `Cookie` header after any
+  // it gives, and the cookies the response sets kept.
+  send(request: TestRequest) -> Response
+    val url = origin + request.target
+    val held = jar.flatMap(j -> j.header(url))
+    val headers = held match
+      Some(c) -> request.headers :+ ("Cookie", c)
+      None -> request.headers
+    val response = if server.isDefined then overWire(url, request, headers) else inProcess(request, headers)
+    jar match
+      Some(j) ->
+        for (name, value) in response.headers
+          if name.equalsIgnoreCase("Set-Cookie") then _ = j.setCookie(url, value)
+      None -> ()
+    response
+
+  // Stops a served table's server, waiting for its connections to end; nothing in-process.
+  close()
+    server match
+      Some(s) -> s.shutdown()
+      None -> ()
+
+  private inProcess(r: TestRequest, given: Vector[(string, string)]) -> Response
+    val sized = if r.content.length > 0 then defaulted(given, "Content-Length", s"${r.content.length}") else given
+    val request = ServerRequest(
+      r.method,
+      r.target,
+      defaulted(sized, "Host", "localhost"),
+      r.content,
+      remote = Some(r.address.getOrElse("127.0.0.1"))
+    )
+    if table.streamsBody(request) then fail(
+      s"`${r.method} ${r.target}` reaches a route streaming its request body, which only a connection carries: test it with `TestClient.served`"
+    )
+    val response = table.handle(request)
+    if r.method == "HEAD"
+      return Response(response.status, response.reason, response.headers, Array.empty[byte](), None, response.upgraded)
+    if response.streamed.isDefined then fail(
+      s"`${r.method} ${r.target}` is answered with a streamed body, which only a connection carries: test it with `TestClient.served`"
+    )
+    response
+
+  private overWire(url: string, r: TestRequest, headers: Vector[(string, string)]) -> Response
+    if r.address is Some(a) && a != "127.0.0.1" then fail(
+      s"a served table's requests come from 127.0.0.1, not $a: test a request from another address in-process"
+    )
+    wire.send(Request(r.method, url, headers, r.content).withoutDecoding()) match
+      Ok(response) -> response
+      Err(e) -> fail(s"`${r.method} ${r.target}` got no response: ${e.message}")
+
+// `headers` with `name: value` added where they hold no header of that name.
+private defaulted(headers: Vector[(string, string)], name: string, value: string) -> Vector[(string, string)] =
+  if headers.exists(h -> h.0.equalsIgnoreCase(name)) then headers else headers :+ (name, value)
+
+// A request a `TestClient` sends: its method, its target, its headers in order, its body and the
+// address it comes from, `None` for the client's own. Every method answers a new request.
+class TestRequest private (
+    private val client: TestClient,
+    val method: string,
+    val target: string,
+    val headers: Vector[(string, string)],
+    val content: Array[byte],
+    val address: Option[string]
+)
+  // The request with the header `name: value` added after the ones it has.
+  header(name: string, value: string) -> TestRequest = TestRequest(
+    client,
+    method,
+    target,
+    headers :+ (name, value),
+    content,
+    address
+  )
+
+  // The request with the query parameter `name=value` added after any its target has, each encoded by
+  // `Url.encode`.
+  query(name: string, value: string) -> TestRequest
+    val joiner = if target.indexOf(
+      '?'
+    ) < 0 then "?" else if target.endsWith("?") || target.endsWith("&") then "" else "&"
+    TestRequest(client, method, s"$target$joiner${Url.encode(name)}=${Url.encode(value)}", headers, content, address)
+
+  // The request coming from the client at `address`, as the server reads a connection's peer: what a
+  // middleware reading `remote` sees. In-process only; a served client traps on another address.
+  remote(address: string) -> TestRequest = TestRequest(client, method, target, headers, content, Some(address))
+
+  // The request carrying `bytes` as its body, of `contentType`, its only `Content-Type`.
+  body(bytes: Array[byte], contentType: string) -> TestRequest =
+    TestRequest(
+      client,
+      method,
+      target,
+      headers.filter(h -> !h.0.equalsIgnoreCase("Content-Type")) :+ ("Content-Type", contentType),
+      bytes,
+      address
+    )
+
+  // The request carrying `text`, as UTF-8, as its body, of `contentType`.
+  body(text: string, contentType: string) -> TestRequest = body(text.utf8, contentType)
+
+  // The request carrying `text`, JSON already written, as its body, of the type `application/json`.
+  json(text: string) -> TestRequest = body(text, "application/json")
+
+  // The request carrying `pairs` as an `application/x-www-form-urlencoded` body, written by
+  // `Url.formEncode`.
+  form(pairs: Vector[(string, string)]) -> TestRequest = body(
+    Url.formEncode(pairs),
+    "application/x-www-form-urlencoded"
+  )
+
+  // The response the client answers the request with.
+  send() -> Response = client.send(self)

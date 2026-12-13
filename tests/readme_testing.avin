@@ -1,0 +1,32 @@
+module tests
+
+// The README's test-client example: a router tested in-process and served, as the README writes it.
+import avin.net.http.{Response, ServerRequest}
+import dev.turbineserver.turbine.{ErrorFormat, errorFormat, get, post, router, StatusError}
+import dev.turbineserver.turbine.testing.TestClient
+
+// Errors as one line, `error 404: no note 2`.
+val readmeNotesFormat: ErrorFormat = (e, _) -> Response.text(e.status, s"error ${e.status}: ${e.detail}")
+
+// A handler with a bug.
+readmeCrash() -> string = fail("the cache is gone")
+
+val readmeTestedNotes = router
+  errorFormat(readmeNotesFormat)
+  get(
+    "/notes/:id",
+    (id: long) -> if id == 1 then Ok("milk") else Err[string, StatusError](StatusError(404, s"no note $id"))
+  )
+  post("/notes", (r: ServerRequest) -> Response.json(201, r.text))
+  get("/crash", () -> readmeCrash())
+
+@test("the README's notes answer, refuse and trap in the format they set")
+readmeNotesAnswer()
+  val client = TestClient(readmeTestedNotes.compile().ok.get)
+  assertEq(client.get("/notes/1").text, "milk")
+  assertEq(client.get("/notes/2").text, "error 404: no note 2")
+  assertEq(client.request("POST", "/notes").json("{\"text\":\"eggs\"}").send().status, 201)
+  assertEq(client.request("GET", "/notes/1").header("Accept", "text/plain").query("v", "2").send().status, 200)
+  val served = TestClient.served(readmeTestedNotes.compile().ok.get)
+  defer served.close()
+  assertEq(served.get("/crash").text, "error 500: ")
