@@ -456,11 +456,16 @@ whether every request finished within the deadline (`drained`), whether the end 
 service that did not stop cleanly, as a `StopFailure`. A stop asked for while the services start
 starts no more of them and stops those that did.
 
-A second request to stop, the operator pressing Ctrl-C again, forces the end: `onForce` runs, which
-ends the program with status 1 unless the lifecycle is given another; one that returns cuts the
-grace and the deadline short and the services are stopped. `signals` chooses the signals watched
+A second request to stop, the operator pressing Ctrl-C again, forces the end: `onForce` runs, given
+the signal that forced it, or `None` where `requestStop` did. Unless the lifecycle is given another,
+it is `forcedExit`, which ends the program with the shell's status for a program a signal ended, 128
+and the signal's number (`130` for a second `SIGINT`, `143` for a second `SIGTERM`), or `1` without a
+signal; `forcedStatus` answers that number. An `onForce` that returns cuts the grace and the deadline
+short and the services are stopped. `signals` chooses the signals watched
 (`[signal.Terminate, signal.Interrupt]` by default; `[]` watches none, leaving `requestStop` and the
-server); while the lifecycle runs, they no longer end the program. A signal that cannot be watched is
+server); while the lifecycle runs, they no longer end the program. The lifecycle looks for a signal
+every 20 milliseconds, and the arrivals of one signal between two looks count as one request, so a
+second signal must come at least that long after the first to force the end. A signal that cannot be watched is
 `Err(SignalRefused(…))` before anything starts. A lifecycle runs once.
 
 `state()` is `Starting`, `Ready`, `Draining` or `Stopped`, and `isReady()` is true exactly while it is

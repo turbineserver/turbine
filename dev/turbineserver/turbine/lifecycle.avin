@@ -119,19 +119,30 @@ stateOf(1) = Ready
 stateOf(2) = Draining
 stateOf(_) = Stopped
 
+// The status a forced end exits with, as a shell reports a program a signal ended: 128 and the number
+// of the signal that forced it, 130 for `Interrupt` and 143 for `Terminate`, or 1 where a
+// `requestStop` forced it.
+forcedStatus(forcing: Option[int]) -> int = forcing match
+  Some(sig) -> 128 + sig
+  None -> 1
+
+// Ends the program with the `forcedStatus` of the signal that forced the end: what `onForce` does
+// unless a lifecycle is given another.
+forcedExit(forcing: Option[int]) = process.exit(forcedStatus(forcing))
+
 // A lifecycle of `services`, started in that order and stopped in the reverse. Asked to stop, it stops
 // being ready, keeps accepting for `grace`, stops accepting, and gives the requests in flight
 // `deadline` to finish before it stops the services. `signals` ask it to stop, `Terminate` and
 // `Interrupt` by default; while it runs they no longer end the program, and none are watched where the
-// vector is empty. A second request to stop runs `onForce`, which ends the program with status 1 by
-// default; where `onForce` returns, the waits for the grace and the deadline end at once and the
-// services are stopped.
+// vector is empty. A second request to stop runs `onForce`, given the signal that made it, or `None`
+// for a `requestStop`; by default it is `forcedExit`. Where `onForce` returns, the waits for the grace
+// and the deadline end at once and the services are stopped.
 lifecycle(
     services: Vector[Service] = Vector.empty[Service](),
     grace: Duration = Duration.Zero,
     deadline: Duration = seconds(30),
     signals: Vector[int] = [signal.Terminate, signal.Interrupt],
-    @sendable onForce: () -> unit = () -> process.exit(1)
+    @sendable onForce: (Option[int]) -> unit = forcedExit
 ) -> Lifecycle = Lifecycle(
   services,
   grace,
@@ -151,7 +162,7 @@ class Lifecycle private (
     val grace: Duration,
     val deadline: Duration,
     val signals: Vector[int],
-    private val onForce: @sendable () -> unit,
+    private val onForce: @sendable (Option[int]) -> unit,
     private val code: Atomic[int],
     private val requests: Atomic[int],
     private val forcedFlag: Atomic[bool],
@@ -167,13 +178,16 @@ class Lifecycle private (
   isForced() -> bool = forcedFlag.load()
 
   // Asks it to stop, as a watched signal does: the first request drains it, or ends its start where
-  // its services are still starting, and the next runs `onForce`. Once it has stopped, a request does
-  // nothing.
-  requestStop()
+  // its services are still starting, and the next runs `onForce` with `None`. Once it has stopped, a
+  // request does nothing.
+  requestStop() = request(None)
+
+  // A request to stop made by `forcing`, a signal's number, or `None` for `requestStop`.
+  private request(forcing: Option[int])
     if code.load() == StoppedCode then return
     if requests.add(1) >= 2
       forcedFlag.store(true)
-      onForce()
+      onForce(forcing)
 
   // Starts the services, then the server by `listen`, serves until asked to stop or until the server is
   // stopped by other code, drains and stops the services; answers how it ended, or why it did not
@@ -235,7 +249,7 @@ class Lifecycle private (
   private relay(watches: Vector[signal.Watch])
     while code.load() != StoppedCode
       for w in watches
-        if w.take() then requestStop()
+        if w.take() then request(Some(w.signal()))
       sleep(Interval)
 
   // Waits for `d`, or less where the end is forced meanwhile.

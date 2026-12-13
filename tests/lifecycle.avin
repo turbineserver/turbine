@@ -17,8 +17,8 @@ import avin.threads.{Atomic, sleep, spawn}
 import avin.time.{millis, monotonic, seconds}
 
 import dev.turbineserver.turbine.{
-  Draining, Ended, Lifecycle, lifecycle, LifecycleError, ListenFailed, Ready, router, RouteTable, service, Service,
-  SignalRefused, StartFailed, Starting, Stopped, StopFailure
+  Draining, Ended, forcedStatus, Lifecycle, lifecycle, LifecycleError, ListenFailed, Ready, router, RouteTable, service,
+  Service, SignalRefused, StartFailed, Starting, Stopped, StopFailure
 }
 
 // What happened, in order, across threads.
@@ -76,6 +76,25 @@ described(r: Result[Response, http.HttpError]) -> string = r match
 endedOf(r: Result[Ended, LifecycleError]) -> Ended = r match
   Ok(e) -> e
   Err(e) -> fail(s"the run did not serve: ${e.message}")
+
+// An `onForce` that logs to `forces` the signal it is given and the status the default would exit with,
+// `forced by 15 status 143`, or `forced by none status 1`.
+recording(forces: Log) -> @sendable (Option[int]) -> unit =
+  f -> forces.add(s"forced by ${f.map(n -> s"$n").getOrElse("none")} status ${forcedStatus(f)}")
+
+// Runs `life`, serving an empty table, while `raise` sends `sig` once it is ready and, after 150
+// milliseconds, again where `twice`; answers how the run ended and the state between the two.
+signalled(life: Lifecycle, sig: int, twice: bool) -> (Ended, string)
+  val held = Atomic[Option[TcpServer]](None)
+  val raiser = spawn(() ->
+    awaitReady(life)
+    _ = process.signal(process.pid(), sig)
+    sleep(millis(150))
+    val between = s"${life.state()}"
+    if twice then _ = process.signal(process.pid(), sig)
+    between)
+  val ended = endedOf(life.run(listening(compiled(router()), held)))
+  (ended, raiser.join())
 
 @test("services start in order before the server listens and stop in the reverse after it drains")
 startAndStopOrder()
@@ -280,8 +299,8 @@ serverStoppedElsewhere()
 )
 secondRequestForces()
   val log = Log()
-  val forced = Atomic(0)
-  val life = lifecycle([logged(log, "db")], signals = [], grace = seconds(5), onForce = () -> _ = forced.add(1))
+  val forces = Log()
+  val life = lifecycle([logged(log, "db")], signals = [], grace = seconds(5), onForce = recording(forces))
   val held = Atomic[Option[TcpServer]](None)
   val asker = spawn(() ->
     awaitReady(life)
@@ -293,51 +312,55 @@ secondRequestForces()
   val ended = endedOf(life.run(listening(compiled(router()), held)))
   asker.join()
   assert((monotonic().micros - began) / 1000 < 2000)
-  assertEq(forced.load(), 1)
+  assertEq(forces.all(), ["forced by none status 1"])
   assert(life.isForced())
   assert(ended.served && ended.forced)
   assertEq(ended.stopFailures, [])
   assertEq(log.all(), ["start db", "forcing while draining", "stop db"])
   life.requestStop()
-  assertEq(forced.load(), 1)
+  assertEq(forces.all(), ["forced by none status 1"])
 
-@test("SIGTERM raised in-process drains the server, and a second signal forces the end")
-signalsDrainAndForce()
+@test("SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143")
+terminateTwiceForces()
   val log = Log()
-  val forced = Atomic(0)
-  val life = lifecycle([logged(log, "db")], grace = seconds(5), onForce = () -> _ = forced.add(1))
-  val held = Atomic[Option[TcpServer]](None)
-  val raiser = spawn(() ->
-    awaitReady(life)
-    _ = process.signal(process.pid(), signal.Terminate)
-    sleep(millis(150))
-    log.add(s"after one signal ${life.state()}")
-    _ = process.signal(process.pid(), signal.Terminate)
-    ())
+  val forces = Log()
+  val life = lifecycle([logged(log, "db")], grace = seconds(5), onForce = recording(forces))
   val began = monotonic().micros
-  val ended = endedOf(life.run(listening(compiled(router()), held)))
-  raiser.join()
+  val (ended, between) = signalled(life, signal.Terminate, true)
   assert((monotonic().micros - began) / 1000 < 2000)
-  assertEq(forced.load(), 1)
+  assertEq(between, "draining")
+  assertEq(forces.all(), ["forced by 15 status 143"])
   assert(ended.served && ended.forced)
   assertEq(ended.stopFailures, [])
-  assertEq(log.all(), ["start db", "after one signal draining", "stop db"])
+  assertEq(log.all(), ["start db", "stop db"])
+
+@test("a second SIGINT forces the end with status 130")
+interruptTwiceForces()
+  val log = Log()
+  val forces = Log()
+  val life = lifecycle([logged(log, "db")], grace = seconds(5), onForce = recording(forces))
+  val (ended, between) = signalled(life, signal.Interrupt, true)
+  assertEq(between, "draining")
+  assertEq(forces.all(), ["forced by 2 status 130"])
+  assert(ended.forced)
+  assertEq(log.all(), ["start db", "stop db"])
 
 @test("SIGINT alone drains the server cleanly, nothing forced")
 interruptDrains()
   val log = Log()
-  val forced = Atomic(0)
-  val life = lifecycle([logged(log, "db")], signals = [signal.Interrupt], onForce = () -> _ = forced.add(1))
-  val held = Atomic[Option[TcpServer]](None)
-  val raiser = spawn(() ->
-    awaitReady(life)
-    _ = process.signal(process.pid(), signal.Interrupt)
-    ())
-  val ended = endedOf(life.run(listening(compiled(router()), held)))
-  raiser.join()
+  val forces = Log()
+  val life = lifecycle([logged(log, "db")], signals = [signal.Interrupt], onForce = recording(forces))
+  val (ended, _) = signalled(life, signal.Interrupt, false)
   assertEq(ended, Ended(true, true, false, []))
-  assertEq(forced.load(), 0)
+  assertEq(forces.all(), [])
   assertEq(log.all(), ["start db", "stop db"])
+
+@test("the forced status is 128 and the signal's number, or 1 without a signal")
+forcedStatuses()
+  assertEq(forcedStatus(Some(signal.Interrupt)), 130)
+  assertEq(forcedStatus(Some(signal.Terminate)), 143)
+  assertEq(forcedStatus(Some(signal.Hangup)), 129)
+  assertEq(forcedStatus(None), 1)
 
 @test("a stop asked for before the run starts no service, and an empty lifecycle serves and stops")
 stopBeforeRun()
