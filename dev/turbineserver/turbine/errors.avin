@@ -1,0 +1,90 @@
+module dev.turbineserver.turbine
+
+// The error model. Every error response turbine makes is a `StatusError` rendered by one function, the
+// `ErrorFormat` in scope: the `404` and `405` a table answers itself, a typed handler's input that does
+// not read as its type (`400`, `415`), a `None` reply, an error a handler or a middleware answers as a
+// value, and the `500` of a handler that traps. A router sets the format of its subtree with
+// `errorFormat`, as `use` adds middleware; a router setting none takes the one of the router it is
+// mounted in, and the root's takes `plainErrors`.
+//
+// A format is a policy, so core holds only the mechanism and the plain-text default: a format such as
+// RFC 9457's `application/problem+json` is an add-on's function of this type.
+
+import avin.net.http.{FormError, Handler, ParamError, reasonPhrase, Response, ServerRequest}
+
+// An HTTP error: its `status`, from 400 to 599; `detail`, a sentence for the client saying what went
+// wrong, empty where the status says it all; and `headers` its response carries whatever the format
+// renders, as `Allow` on a `405` or `WWW-Authenticate` on a `401`. A typed handler answers one as its
+// reply, alone or as the error of a `Result`, and a middleware or a raw handler answers one through
+// `errorResponse`; either way the format in scope renders it.
+data StatusError(status: int, detail: string = "", headers: Vector[(string, string)] = Vector.empty[(string, string)]())
+
+impl StatusError
+  // The error with the header `name: value` added to those its response carries.
+  withHeader(name: string, value: string) -> StatusError = StatusError(status, detail, headers :+ (name, value))
+
+impl Error for StatusError
+  // The status and its reason phrase, then the detail where there is one: `404 Not Found: no user 7`.
+  message -> string = if detail.isEmpty then s"$status ${reasonPhrase(status)}" else s"$status ${reasonPhrase(status)}: $detail"
+
+impl Display for StatusError
+  display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
+
+// A parameter that is missing or does not read as its type is a `400` with its message for the detail,
+// so `?` passes one on from a handler answering a `Result` whose error is a `StatusError`.
+impl From[ParamError] for StatusError
+  static from(value: ParamError) -> StatusError = StatusError(400, value.message)
+
+// A form that cannot be read is the error the engine answers it with, `415`, `413` or `400`, with its
+// message for the detail.
+impl From[FormError] for StatusError
+  static from(value: FormError) -> StatusError = StatusError(value.toResponse().status, value.message)
+
+// What renders an error: given the error and the request it answers, it answers the headers and the
+// body to send. The request is `None` for an answer the server makes before it has one to give, a
+// request it could not read or one that ran too long. The response sent carries the error's status and
+// reason phrase whatever the format answered, and the error's headers in place of any of the same name
+// the format gave, so no format can lose a `405`'s `Allow`.
+type ErrorFormat = @sendable (StatusError, Option[ServerRequest]) -> Response
+
+// The format every router uses unless it or a router it is mounted in sets another: the error's detail
+// as plain text, or the status's reason phrase where there is no detail.
+//
+//     plainErrors(StatusError(404), None)                     // the body `Not Found`
+//     plainErrors(StatusError(400, "the id is `x`"), None)    // the body `the id is `x``
+val plainErrors: ErrorFormat = (e, _) -> Response.text(
+  e.status,
+  s"${if e.detail.isEmpty then reasonPhrase(e.status) else e.detail}\n"
+)
+
+// The response the format in scope for `request` renders `error` as: the format of the router whose
+// route or prefix answers the request, which a table hands on with every request it gives a middleware
+// or a handler, and `plainErrors` for a request no table handed on. A middleware or a raw handler
+// answers an error through it, so the error looks like every other the application sends.
+errorResponse(request: ServerRequest, error: StatusError) -> Response =
+  renderedBy(request.value[ErrorScope]().map(s -> s.format).getOrElse(plainErrors), error, Some(request))
+
+// `error` as `format` renders it, carrying the error's status and reason phrase and its headers.
+private renderedBy(format: ErrorFormat, error: StatusError, request: Option[ServerRequest]) -> Response
+  val r = format(error, request)
+  val kept = r.headers.filter(h -> !error.headers.exists(e -> e.0.equalsIgnoreCase(h.0)))
+  Response(error.status, reasonPhrase(error.status), kept ++ error.headers, r.body, r.streamed)
+
+// The format in scope for a request, handed on with it by the table.
+private data ErrorScope(format: ErrorFormat)
+
+// `handler` given each request carrying `format` as the one in scope.
+private scoped(format: ErrorFormat, handler: Handler) -> Handler = r -> handler(r.withValue(ErrorScope(format)))
+
+// `handler`, its trap answered by `format`'s `500`: the observer it registers is the last before the
+// handler runs, so it is the first the server runs, and every middleware's observer sees the rendered
+// `500` as the response decided so far. The failure's reason is never given to the format: it is the
+// server's to log, not the client's to read.
+private guarded(format: ErrorFormat, handler: Handler) -> Handler = r ->
+  r.onFailed((failure, _) -> renderedBy(format, StatusError(500), Some(failure.request)))
+  handler(r)
+
+// A reply's response, or the error it answers rendered by the format in scope for `request`.
+private answered(request: ServerRequest, reply: Result[Response, StatusError]) -> Response = reply match
+  Ok(response) -> response
+  Err(error) -> errorResponse(request, error)

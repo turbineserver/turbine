@@ -1,0 +1,56 @@
+module tests
+
+// The README's error example: a handler signalling a `404` as a value, a one-line format set on the
+// API's router, and a middleware answering `401` through `errorResponse`, in both forms.
+import avin.net.http.{Response, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  ErrorFormat, errorFormat, errorResponse, get, Middleware, mount, router, RouteTable, StatusError, use
+}
+
+readmeUserName(id: long) -> Result[string, StatusError] =
+  if id == 1 then Ok("ada") else Err(StatusError(404, s"there is no user $id"))
+
+val readmeOneLine: ErrorFormat = (e, _) -> Response.text(e.status, s"error ${e.status}: ${e.detail}")
+
+val readmeRequireKey: Middleware = h -> r ->
+  if r.header("X-Key").isDefined then h(r)
+  else errorResponse(r, StatusError(401, "an API key is required").withHeader("WWW-Authenticate", "Key"))
+
+val readmeErrorApi = router
+  errorFormat(readmeOneLine)
+  use(readmeRequireKey)
+  get("/users/:id", (id: long) -> readmeUserName(id))
+
+val readmeErrorSite = router
+  get("/", () -> "home")
+  mount("/api", readmeErrorApi)
+
+val readmeErrorSiteBuilt = router().get("/", () -> "home").mount(
+  "/api",
+  router().errorFormat(readmeOneLine).use(readmeRequireKey).get("/users/:id", (id: long) -> readmeUserName(id))
+)
+
+// The status and body `table` answers `GET target` with, carrying an `X-Key`.
+readmeKeyed(table: RouteTable, target: string) -> string
+  val response = table.handle(ServerRequest("GET", target, [("X-Key", "k")], Array.empty[byte]()))
+  s"${response.status} ${response.text.trim}"
+
+readmeErrorAnswers(table: RouteTable)
+  assertEq(readmeKeyed(table, "/api/users/1"), "200 ada")
+  assertEq(readmeKeyed(table, "/api/users/7"), "404 error 404: there is no user 7")
+  assertEq(readmeKeyed(table, "/api/users/x"), "400 error 400: the route parameter `id` is `x`, which is not a long")
+  assertEq(readmeKeyed(table, "/api/nothing"), "404 error 404:")
+  assertEq(got(table, "/api/users/1"), "401 error 401: an API key is required")
+  assertEq(got(table, "/api/nothing"), "401 error 401: an API key is required")
+  assertEq(table.handle(ServerRequest("GET", "/api/users/1")).header("WWW-Authenticate"), Some("Key"))
+  assertEq(got(table, "/nothing"), "404 Not Found")
+  assertEq(got(table, "/"), "200 home")
+
+@test("the README's error example: a signalled 404, a decode 400 and a middleware's 401 in one format")
+readmeErrors()
+  readmeErrorAnswers(compiled(readmeErrorSite))
+
+@test("the README's error example as a builder answers the same")
+readmeErrorsBuilt()
+  readmeErrorAnswers(compiled(readmeErrorSiteBuilt))

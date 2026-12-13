@@ -10,7 +10,7 @@ import avin.net.http.{Handler, Response, ServerRequest}
 import avin.uuid.Uuid
 
 import dev.turbineserver.turbine.{
-  Bound, FromBody, Input, PathRest, Query, Reply, RouteData, router, Source
+  Bound, FromBody, Input, PathRest, Query, Reply, RouteData, router, Source, StatusError
 }
 
 // A body read as plain text, the way an add-on supplies a body input: `415` for any other type.
@@ -18,17 +18,17 @@ data Plain(text: string)
 
 impl Input for Plain
   static source() -> Source = FromBody
-  static read(r: ServerRequest, param: string) -> Result[Plain, Response] =
+  static read(r: ServerRequest, param: string) -> Result[Plain, StatusError] =
     if r.header("Content-Type").exists(t -> t.startsWith("text/plain")) then Ok(Plain(r.text))
-    else Err(Response.text(415, "expected text/plain\n"))
+    else Err(StatusError(415, "expected text/plain"))
 
-// An error a handler answers, with its own status.
+// An error a handler answers, with its own status, rendered by the format in scope.
 data Problem
   Gone(what: string)
 
 impl Reply for Problem
-  toReply() -> Response = self match
-    Gone(what) -> Response.text(410, s"$what is gone\n")
+  toReply() -> Result[Response, StatusError] = self match
+    Gone(what) -> Err(StatusError(410, s"$what is gone"))
 
 // A page of a listing, read from the query string.
 data Listing(page: int = 1, size: int = 2) derives Query

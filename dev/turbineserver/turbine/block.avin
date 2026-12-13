@@ -155,6 +155,11 @@ options[A: Input, B: Input, C: Input, O: Reply](
 use(middleware: Middleware*, using block: RouterBlock)
   block.current = block.current.use(middleware*)
 
+// Renders every error answered in the block's router by `errors`, as `Router.errorFormat` does:
+// wherever in the block it is written, and in every scope and mount under it that sets none of its own.
+errorFormat(errors: ErrorFormat, using block: RouterBlock)
+  block.current = block.current.errorFormat(errors)
+
 // Mounts `child` under `prefix`, as `Router.mount` does.
 mount(prefix: string, child: Router, using block: RouterBlock)
   block.current = block.current.mount(prefix, child)

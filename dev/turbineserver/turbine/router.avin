@@ -18,7 +18,7 @@ module dev.turbineserver.turbine
 import avin.io.IoError
 import avin.net.{ListenOptions, TcpServer}
 import avin.net.http
-import avin.net.http.{ErrorPage, Handler, plainError, rendered, Response, ServerListen, ServerMetrics, ServerRequest}
+import avin.net.http.{ErrorPage, Handler, Response, ServerListen, ServerMetrics, ServerRequest}
 import avin.net.tls.TlsSource
 import avin.time.{Duration, seconds}
 
@@ -41,10 +41,32 @@ impl Endpoint
   // The handler with its middleware applied, the first of them outermost.
   wrapped -> Handler = middleware.foldRight(handler, (m, h) -> m(h))
 
-// A middleware of a chain with the scope it was added in: `scope` numbers one router at one place in
-// the tree, so two chains share a middleware exactly where they share the router that added it, and
-// the same function added by two routers is two middleware.
-private data Wrap(scope: int, middleware: Middleware)
+// What a router sets over its subtree, with the scope it was set in: `scope` numbers one router at one
+// place in the tree, so two chains share a middleware or a format exactly where they share the router
+// that set it, and the same function set by two routers is two.
+private data Wrap
+  // A middleware the router added.
+  Around(scope: int, middleware: Middleware)
+  // The error format the router set.
+  Renders(scope: int, format: ErrorFormat)
+
+private scopeOf(w: Wrap) -> int
+scopeOf(Around(scope, _)) = scope
+scopeOf(Renders(scope, _)) = scope
+
+// The middleware of `chain`, outermost first.
+private middlewareOf(chain: Vector[Wrap]) -> Vector[Middleware] = chain.flatMap(w -> w match
+  Around(_, m) -> Vector(m)
+  Renders(_, _) -> Vector.empty[Middleware]())
+
+// The format of `chain`: the innermost it sets, `plainErrors` where it sets none.
+private formatOf(chain: Vector[Wrap]) -> ErrorFormat
+  var format = plainErrors
+  for w in chain
+    w match
+      Renders(_, f) -> format = f
+      Around(_, _) -> ()
+  format
 
 // An endpoint with its chain of middleware as scopes, outermost first.
 private data Placed(endpoint: Endpoint, chain: Vector[Wrap])
@@ -55,20 +77,22 @@ private data Scope(segs: Vector[Seg], chain: Vector[Wrap])
 
 private val noWraps: Vector[Wrap] = Vector.empty[Wrap]()
 
-// A router with no routes, no middleware and nothing mounted.
-router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware](), Vector.empty[Mount]())
+// A router with no routes, no middleware, no error format and nothing mounted.
+router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware](), Vector.empty[Mount](), None)
 
-// A tree of routes: those this router declares, the middleware that covers them, and the routers
-// mounted under it. Every method answers a new router; the one it was called on is unchanged.
+// A tree of routes: those this router declares, the middleware that covers them, the format their
+// errors are rendered in, and the routers mounted under it. Every method answers a new router; the one
+// it was called on is unchanged.
 class Router private (
     private val declared: Vector[Declared],
     private val wraps: Vector[Middleware],
-    private val mounts: Vector[Mount]
+    private val mounts: Vector[Mount],
+    private val format: Option[ErrorFormat]
 ): Sendable
   // The router with a route for `method`, a token such as `GET`, answering requests whose path
   // matches `pattern`, which begins with `/`.
   route(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler, false, None), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, handler, false, None), wraps, mounts, format)
 
   // The router with a route for `method` whose request body is streamed: the server calls `handler`
   // once the request's head is read, the body still on the connection, and `handler` reads it
@@ -77,12 +101,12 @@ class Router private (
   // the server which requests a streamed route answers, and `RouteTable.serve` gives it to the server.
   // A typed handler streams by taking a `BodyStream`, through the verbs.
   streaming(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler, true, None), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, handler, true, None), wraps, mounts, format)
 
   // The router with a route for `method` answered by a typed handler, streaming its body where the
   // handler reads it as it arrives.
   private typedRoute(method: string, pattern: string, t: Typed) -> Router =
-    Router(declared :+ Declared(method, pattern, t.handler, t.reads.streams, Some(t.reads)), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, t.handler, t.reads.streams, Some(t.reads)), wraps, mounts, format)
 
   // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
   get(pattern: string, handler: Handler) -> Router = route("GET", pattern, handler)
@@ -171,13 +195,21 @@ class Router private (
   // prefix it is mounted at that no route answers, which the table answers `404` or `405` through
   // it; and no request outside it. The middleware run in the order written, the first outermost,
   // after any this router already has and inside any of the routers it is mounted in.
-  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts)
+  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts, format)
+
+  // The router with `errors` rendering every error answered in its subtree, in place of any format it
+  // set before: the errors of its own routes and of every router mounted under it that sets none of
+  // its own, whether a handler or a middleware covering it answers them, the `500` of a handler that
+  // traps, and the `404` and `405` the table answers under the prefix it is mounted at, which are
+  // rendered by the format every router mounted at the most specific prefix the path reaches shares,
+  // as their middleware is. The root's format renders too what the server answers itself.
+  errorFormat(errors: ErrorFormat) -> Router = Router(declared, wraps, mounts, Some(errors))
 
   // The router with `child` mounted under `prefix`: each of `child`'s routes is reached at `prefix`
   // followed by its pattern, a pattern of `/` at `prefix` itself. A prefix is `/`, mounting `child` at
   // this router's own root, or begins with `/` and does not end with one, and may bind parameters
   // with `:name` segments but holds no `*name` segment.
-  mount(prefix: string, child: Router) -> Router = Router(declared, wraps, mounts :+ Mount(prefix, child))
+  mount(prefix: string, child: Router) -> Router = Router(declared, wraps, mounts :+ Mount(prefix, child), format)
 
   // Every route of the tree with its full pattern and the middleware covering it, in the order the
   // tree declares them, a router's own routes before those mounted under it. A route whose method is
@@ -203,12 +235,13 @@ class Router private (
   // empty parameter name, a `*name` segment before a pattern's last, one name bound twice in one
   // full pattern (its mount prefixes included), a malformed mount prefix, a route declared twice,
   // two routes of one method matching exactly the same paths, and a typed handler that does not fit
-  // its route's pattern (`HandlerProblem` says how). `errors` renders the `404` and `405` the table
-  // answers itself, each run through the middleware covering the request as a route's handler is: a
-  // `405` through the middleware every route matching the path shares, and a
-  // `404` through the middleware every router mounted at the most specific prefix the path reaches
-  // shares, that prefix found as a route's pattern is.
-  compile(errors: ErrorPage = plainError) -> Result[RouteTable, Vector[RouteError]]
+  // its route's pattern (`HandlerProblem` says how). The table answers `404` and `405` itself, each
+  // run through the middleware covering the request as a route's handler is and rendered by the
+  // error format in scope there: a `405` through the middleware and in the format every route
+  // matching the path shares, and a `404` through the middleware and in the format every router
+  // mounted at the most specific prefix the path reaches shares, that prefix found as a route's
+  // pattern is.
+  compile() -> Result[RouteTable, Vector[RouteError]]
     val found = Buffer[Placed]()
     val scopes = Buffer[Scope]()
     val problems = Buffer[RouteError]()
@@ -220,7 +253,9 @@ class Router private (
       parsed(e.pattern) match
         Err(problem) -> problems.addOne(MalformedPattern(e.method, e.pattern, problem))
         Ok(segs) ->
-          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)), p.chain, e.streams)
+          val format = formatOf(p.chain)
+          val handler = scoped(format, covered(p.chain, guarded(format, e.handler)))
+          val leaf = Leaf(e.method, e.pattern, segs, handler, segs.exists(s -> !isLiteral(s)), p.chain, e.streams)
           val key = e.method + " " + segs.map(shapeOf).mkString("/")
           seen.get(key) match
             Some(first) -> problems.addOne(conflict(e.method, first.pattern, e.pattern))
@@ -228,7 +263,8 @@ class Router private (
               seen = seen.updated(key, leaf)
               leaves.addOne(leaf)
     if !problems.isEmpty then return Err(problems.toVector)
-    Ok(RouteTable(built(leaves.toVector, 0), reached(scopes.toVector, 0), found.toVector.map(p -> p.endpoint), errors))
+    val root = formatOf(scopes(0).chain)
+    Ok(RouteTable(built(leaves.toVector, 0), reached(scopes.toVector, 0), found.toVector.map(p -> p.endpoint), root))
 
   // Adds this router's routes under `prefix` to `found`, covered by `outer` and then its own
   // middleware, and those of the routers mounted under it; adds this router at `prefix` to `scopes`,
@@ -242,9 +278,9 @@ class Router private (
       problems: Buffer[RouteError]
   )
     val id = scopes.length
-    val chain = outer ++ wraps.map(m -> Wrap(id, m))
+    val chain = outer ++ wraps.map(m -> Around(id, m)) ++ format.map(f -> Renders(id, f)).toVector
     scopes.addOne(Scope(prefixSegs(prefix), chain))
-    val middleware = chain.map(w -> w.middleware)
+    val middleware = middlewareOf(chain)
     for d in declared
       val full = joined(prefix, d.pattern)
       if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
@@ -549,17 +585,18 @@ private shared(chains: Vector[Vector[Wrap]]) -> Vector[Wrap]
 // How many of the outermost middleware `a` and `b` share.
 private agreeing(a: Vector[Wrap], b: Vector[Wrap]) -> int
   var n = 0
-  while n < a.length && n < b.length && a(n).scope == b(n).scope
+  while n < a.length && n < b.length && scopeOf(a(n)) == scopeOf(b(n))
     n += 1
   n
 
-// `inner` with `chain` applied, the first of it outermost.
-private covered(chain: Vector[Wrap], inner: Handler) -> Handler = chain.foldRight(inner, (w, h) -> w.middleware(h))
+// `inner` with the middleware of `chain` applied, the first of it outermost.
+private covered(chain: Vector[Wrap], inner: Handler) -> Handler = middlewareOf(chain).foldRight(inner, (m, h) -> m(h))
 
 // How a table answers a request.
 data Dispatch
-  // The route of `pattern` matched: `handler` is its handler with its middleware applied, and
-  // `params` what its pattern binds, in the order the pattern binds them.
+  // The route of `pattern` matched: `handler` is its handler with its middleware applied, handing on
+  // its error format and answering its trap in it, and `params` what its pattern binds, in the order
+  // the pattern binds them.
   Matched(pattern: string, handler: Handler, params: Vector[(string, string)])
   // Routes match the path, but none for the request's method: `allow` names their methods in
   // alphabetical order, `HEAD` among them wherever `GET` is.
@@ -574,7 +611,7 @@ class RouteTable private (
     private val root: Node,
     private val prefixes: Reach,
     val endpoints: Vector[Endpoint],
-    private val errors: ErrorPage
+    private val rootFormat: ErrorFormat
 ): Sendable
   // How the table answers `request`, by its method and its decoded segments.
   dispatch(request: ServerRequest) -> Dispatch = dispatch(request.method, request.segments)
@@ -590,7 +627,9 @@ class RouteTable private (
   // and its `route` the route's full pattern; otherwise `405` with an `Allow` header where routes of
   // other methods match the path, run through the middleware all those routes share, or `404`, run
   // through the middleware shared by the routers mounted at the most specific prefix the path
-  // reaches, each given the request as it came and rendered by the table's error page.
+  // reaches, each given the request as it came and rendered by the error format those share. Every
+  // request a middleware or a handler is given carries the format in scope for it, which
+  // `errorResponse` renders by.
   handle(request: ServerRequest) -> Response
     val segments = request.segments
     chosen(request.method, segments) match
@@ -598,11 +637,18 @@ class RouteTable private (
       None -> ()
     val matching = gathered(segments)
     if matching.isEmpty
-      val page = errors
-      return covered(reach(prefixes, segments, 0).getOrElse(noWraps), _ -> rendered(page, 404))(request)
-    val page = errors
-    val allow = allowed(matching).mkString(", ")
-    covered(shared(matching.map(l -> l.chain)), _ -> rendered(page, 405).withHeader("Allow", allow))(request)
+      val chain = reach(prefixes, segments, 0).getOrElse(noWraps)
+      return scoped(formatOf(chain), covered(chain, r -> errorResponse(r, StatusError(404))))(request)
+    val chain = shared(matching.map(l -> l.chain))
+    val error = StatusError(405).withHeader("Allow", allowed(matching).mkString(", "))
+    scoped(formatOf(chain), covered(chain, r -> errorResponse(r, error)))(request)
+
+  // The answers the server makes itself for an error status, a request it cannot read or one that
+  // runs too long, rendered by the root router's error format, which is given no request: `serve`
+  // gives it to the server, and so does a program giving `handle` to the engine's own `serve`.
+  errorPage -> ErrorPage
+    val format = rootFormat
+    status -> renderedBy(format, StatusError(status), None)
 
   // Whether the route answering `request` streams its body: the engine's server asks it of each
   // request once its head is read, as its `streamsBody`, and leaves the body on the connection where
@@ -619,7 +665,7 @@ class RouteTable private (
 
   // Serves the table at `host` and `port` with the engine's `serve`, each setting as `serve` takes
   // it: the table's `handle` answers every request, its `streamsBody` decides which bodies are
-  // streamed, and its error page renders the answers the server makes itself.
+  // streamed, and its `errorPage` renders the answers the server makes itself.
   serve(
       host: string,
       port: int,
@@ -649,7 +695,7 @@ class RouteTable private (
       maxHeaderBytes = maxHeaderBytes,
       maxBodyBytes = maxBodyBytes,
       tls = tls,
-      errors = errors,
+      errors = errorPage,
       date = date,
       requestTimeout = requestTimeout,
       handshakeTimeout = handshakeTimeout,
@@ -687,7 +733,7 @@ class RouteTable private (
       idleTimeout = idleTimeout,
       maxHeaderBytes = maxHeaderBytes,
       maxBodyBytes = maxBodyBytes,
-      errors = errors,
+      errors = errorPage,
       date = date,
       requestTimeout = requestTimeout,
       backlog = backlog,
