@@ -55,7 +55,7 @@ router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware]()
 
 // A tree of routes: those this router declares, the middleware that covers them, and the routers
 // mounted under it. Every method answers a new router; the one it was called on is unchanged.
-class Router(
+class Router private (
     private val declared: Vector[Declared],
     private val wraps: Vector[Middleware],
     private val mounts: Vector[Mount]
@@ -552,7 +552,7 @@ data Dispatch
 
 // A compiled tree of routes: what `Router.compile` answers. Its `handle` is a `Handler`, given to
 // the engine's `serve` to answer every request by the tree; `endpoints` lists the routes it holds.
-class RouteTable(
+class RouteTable private (
     private val root: Node,
     private val prefixes: Reach,
     val endpoints: Vector[Endpoint],

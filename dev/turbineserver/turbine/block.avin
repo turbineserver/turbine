@@ -24,9 +24,10 @@ router(body: (using RouterBlock) -> unit) -> Router
   body()
   block.current
 
-// The router a block is declaring, as far as its lines so far have declared it. Only the block
-// form's verbs change it.
-private class RouterBlock(var current: Router)
+// The router a block is declaring, as far as its lines so far have declared it. Its constructor and
+// its router are this module's alone: only `router` and `scope` make one, and only the block form's
+// verbs change it.
+class RouterBlock private (var current: Router)
 
 // Declares a route for `method`, as `Router.route` does.
 route(method: string, pattern: string, handler: Handler, using block: RouterBlock)
