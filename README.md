@@ -393,3 +393,78 @@ the engine's `serve` takes and its `streamsBody` that `serve`'s `streamsBody`; i
 it would answer a request without running a handler, and `endpoints` lists every route, in the order the
 code declares routes and mounts, with its full
 pattern, its middleware and whether it streams its body.
+
+## Lifecycle
+
+A `Lifecycle` runs a server between the services it needs: a database pool, a background worker,
+anything opened before the first request and closed after the last. A `Service` has a `name`, a
+`start()` and a `stop()`, each answering `Err` with a reason where it fails; `service(name, start,
+stop)` makes one from two functions. The services are ordinary values made first, so the routers are
+built with them, each handler given what it uses:
+
+```avin
+import avin.net.http.Response
+import avin.threads.Atomic
+import avin.time.seconds
+import dev.turbineserver.turbine.{get, lifecycle, Lifecycle, router, Router, service, Service}
+
+// A pool of database connections, opened before the server listens and closed once it has drained.
+class Pool(val url: string): Service
+  private val open = Atomic(false)
+
+  override name -> string = "db"
+
+  override start() -> Result[unit, string]
+    open.store(true)
+    Ok(())
+
+  override stop() -> Result[unit, string]
+    open.store(false)
+    Ok(())
+
+  query(sql: string) -> string = if open.load() then s"the rows of $sql" else fail("the pool is closed")
+
+// The routes, given the pool they read and the lifecycle whose state they answer.
+routes(pool: Pool, life: Lifecycle) -> Router = router
+  get("/items", () -> pool.query("items"))
+  get("/readyz", () -> if life.isReady() then Response.text(200, "ok") else Response.text(503, s"${life.state()}"))
+
+main()
+  val pool = Pool("postgres://localhost/shop")
+  val mailer = service("mailer", () -> Ok(()), () -> Ok(()))
+  val life = lifecycle([pool, mailer], grace = seconds(5), deadline = seconds(30))
+  val table = routes(pool, life).compile().ok.get
+  life.serve(table, "0.0.0.0", 8080) match
+    Ok(ended) -> if !ended.drained then eprintln("requests were still running at the deadline")
+    Err(e) -> eprintln(e.message)
+```
+
+`serve(table, host, port)` starts `db`, then `mailer`, each only once the one before it has started,
+and the server listens once both have. A service that cannot start stops those already started,
+newest first, and `serve` answers `Err(StartFailed(…))` without listening; a server that cannot
+listen stops them too (`ListenFailed`). `run(listen)` is the same with the server started by a
+function, for a table served with other settings or at a Unix socket:
+`life.run(() -> table.serveUnix("/run/shop.sock"))`.
+
+`SIGTERM` and `SIGINT` ask the lifecycle to stop, and so does `requestStop()`, from any thread, and a
+server stopped by other code. It drains: the state turns `Draining` at once, so a readiness route
+answers `503`; the server goes on accepting for the `grace` (none by default), which lets a load
+balancer see it; it stops accepting; the requests in flight are given the `deadline` (thirty seconds
+by default) to finish; then the services stop in the reverse of their order, `mailer` before `db`,
+every one even where one before it fails. `serve` answers an `Ended`: whether the server listened,
+whether every request finished within the deadline (`drained`), whether the end was forced, and each
+service that did not stop cleanly, as a `StopFailure`. A stop asked for while the services start
+starts no more of them and stops those that did.
+
+A second request to stop, the operator pressing Ctrl-C again, forces the end: `onForce` runs, which
+ends the program with status 1 unless the lifecycle is given another; one that returns cuts the
+grace and the deadline short and the services are stopped. `signals` chooses the signals watched
+(`[signal.Terminate, signal.Interrupt]` by default; `[]` watches none, leaving `requestStop` and the
+server); while the lifecycle runs, they no longer end the program. A signal that cannot be watched is
+`Err(SignalRefused(…))` before anything starts. A lifecycle runs once.
+
+`state()` is `Starting`, `Ready`, `Draining` or `Stopped`, and `isReady()` is true exactly while it is
+`Ready`; both may be read from any thread, so a readiness route, the `health` add-on's among them,
+answers from the lifecycle rather than from a flag of its own. Passing services to the functions that
+build routers is all the wiring there is: the compiler checks that each handler has what it uses, and
+nothing is looked up when a request comes.

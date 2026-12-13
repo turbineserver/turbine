@@ -1,0 +1,263 @@
+module dev.turbineserver.turbine
+
+// An application's lifecycle: the services it opens before it serves and closes after, the server
+// between them, and the stop a signal asks for. A `Lifecycle` starts its services in the order they
+// were given, each before the next, and the server listens only once every one has started; a service
+// that cannot start stops those already started, newest first, and the server never listens. Asked to
+// stop, by `SIGTERM` or `SIGINT` or by `requestStop`, it drains: it stops being ready, keeps accepting
+// through a grace that lets a load balancer see it, stops accepting, gives the requests in flight a
+// deadline to finish, and then stops the services in the reverse of their order, every one even where
+// one before it fails. A second request to stop while it drains forces the program to end.
+//
+// Its state, `Starting`, `Ready`, `Draining` and `Stopped`, may be read from any thread: a readiness
+// route answers ready exactly while it is `Ready`.
+
+import avin.io.IoError
+import avin.net.TcpServer
+import avin.process
+import avin.signal
+import avin.threads.{Atomic, Promise, sleep, spawn}
+import avin.time.{Duration, millis, monotonic, seconds}
+
+// Something the application opens before the server listens and closes once the requests in flight
+// have finished: a database pool, a background worker, a connection to a broker. The handlers that use
+// it are given it where the routers are built, so it is an ordinary value made before the lifecycle
+// that starts it. A `start` or `stop` that traps stops the program, as any trap does, so each answers
+// its failures as `Err` with a reason.
+trait Service: Sendable
+  // A name for the problems the lifecycle reports about it.
+  name -> string
+
+  // Opens what the service holds, answering `Err` with the reason where it cannot.
+  start() -> Result[unit, string]
+
+  // Closes what it holds, answering `Err` with the reason where it could not close cleanly.
+  stop() -> Result[unit, string]
+
+// A service made of two functions.
+private class FunctionService(
+    private val label: string,
+    private val opening: @sendable () -> Result[unit, string],
+    private val closing: @sendable () -> Result[unit, string]
+): Service
+  override name -> string = label
+
+  override start() -> Result[unit, string] = opening()
+
+  override stop() -> Result[unit, string] = closing()
+
+// A service named `name` that runs `start` to open and `stop` to close, for a resource that is not a
+// `Service` of its own.
+service(
+    name: string,
+    @sendable start: () -> Result[unit, string],
+    @sendable stop: () -> Result[unit, string] = () -> Ok(())
+) -> Service = FunctionService(name, start, stop)
+
+// Where a lifecycle is: starting its services, serving and ready for traffic, draining once asked to
+// stop until its last service has stopped, or stopped.
+data LifecycleState
+  Starting
+  Ready
+  Draining
+  Stopped
+
+impl LifecycleState
+  // Its name in lower case, `ready`.
+  text -> string = self match
+    Starting -> "starting"
+    Ready -> "ready"
+    Draining -> "draining"
+    Stopped -> "stopped"
+
+impl Display for LifecycleState
+  display(out: Writer, spec: FormatSpec) = out.writeField(text, spec)
+
+// A service whose `stop` answered `Err`: its name and the reason.
+data StopFailure(service: string, reason: string)
+
+// How a run ended once it stopped: whether the server listened at all, which it does not where the stop
+// was asked for while the services started; whether every request in flight finished within the
+// deadline; whether a second request to stop forced the end; and the services that did not stop
+// cleanly, in the order they were stopped.
+data Ended(served: bool, drained: bool, forced: bool, stopFailures: Vector[StopFailure])
+
+// Why a run did not serve. Each one names the services that did not stop cleanly while those already
+// started were stopped.
+data LifecycleError
+  // The service `service` did not start, for `reason`.
+  StartFailed(service: string, reason: string, stopFailures: Vector[StopFailure])
+  // The server did not listen.
+  ListenFailed(error: IoError, stopFailures: Vector[StopFailure])
+  // The signal `signal` cannot be watched; nothing was started.
+  SignalRefused(signal: int, error: IoError)
+
+impl Error for LifecycleError
+  message -> string = self match
+    StartFailed(service, reason, failures) -> s"the service `$service` did not start: $reason${stopped(failures)}"
+    ListenFailed(error, failures) -> s"the server did not listen: ${error.message}${stopped(failures)}"
+    SignalRefused(sig, error) -> s"the signal $sig cannot be watched: ${error.message}"
+
+// The services that did not stop cleanly, as a clause after a message, or nothing.
+private stopped(failures: Vector[StopFailure]) -> string =
+  if failures.isEmpty then "" else s"; and did not stop: ${failures.map(f -> s"`${f.service}` (${f.reason})").mkString(", ")}"
+
+// How often the lifecycle looks for a request to stop, a signal and a forced end: the most it answers
+// one late.
+private val Interval: Duration = millis(20)
+
+// The states as the lifecycle holds them.
+private val StartingCode = 0
+private val ReadyCode = 1
+private val DrainingCode = 2
+private val StoppedCode = 3
+
+// The state a code stands for.
+private stateOf(code: int) -> LifecycleState
+stateOf(0) = Starting
+stateOf(1) = Ready
+stateOf(2) = Draining
+stateOf(_) = Stopped
+
+// A lifecycle of `services`, started in that order and stopped in the reverse. Asked to stop, it stops
+// being ready, keeps accepting for `grace`, stops accepting, and gives the requests in flight
+// `deadline` to finish before it stops the services. `signals` ask it to stop, `Terminate` and
+// `Interrupt` by default; while it runs they no longer end the program, and none are watched where the
+// vector is empty. A second request to stop runs `onForce`, which ends the program with status 1 by
+// default; where `onForce` returns, the waits for the grace and the deadline end at once and the
+// services are stopped.
+lifecycle(
+    services: Vector[Service] = Vector.empty[Service](),
+    grace: Duration = Duration.Zero,
+    deadline: Duration = seconds(30),
+    signals: Vector[int] = [signal.Terminate, signal.Interrupt],
+    @sendable onForce: () -> unit = () -> process.exit(1)
+) -> Lifecycle = Lifecycle(
+  services,
+  grace,
+  deadline,
+  signals,
+  onForce,
+  Atomic(StartingCode),
+  Atomic(0),
+  Atomic(false),
+  Atomic(false)
+)
+
+// The lifecycle of one run of a server and its services; see the module's description. It runs once.
+// Its state and `requestStop` may be used from any thread, a handler's among them.
+class Lifecycle private (
+    val services: Vector[Service],
+    val grace: Duration,
+    val deadline: Duration,
+    val signals: Vector[int],
+    private val onForce: @sendable () -> unit,
+    private val code: Atomic[int],
+    private val requests: Atomic[int],
+    private val forcedFlag: Atomic[bool],
+    private val begun: Atomic[bool]
+): Sendable
+  // Where it is now.
+  state() -> LifecycleState = stateOf(code.load())
+
+  // Whether it is serving and not asked to stop: what a readiness route answers.
+  isReady() -> bool = code.load() == ReadyCode
+
+  // Whether a second request to stop has forced the end.
+  isForced() -> bool = forcedFlag.load()
+
+  // Asks it to stop, as a watched signal does: the first request drains it, or ends its start where
+  // its services are still starting, and the next runs `onForce`. Once it has stopped, a request does
+  // nothing.
+  requestStop()
+    if code.load() == StoppedCode then return
+    if requests.add(1) >= 2
+      forcedFlag.store(true)
+      onForce()
+
+  // Starts the services, then the server by `listen`, serves until asked to stop or until the server is
+  // stopped by other code, drains and stops the services; answers how it ended, or why it did not
+  // serve. The server is stopped and every service started is stopped whichever way the run ends.
+  // A second run traps.
+  run(listen: () -> Result[TcpServer, IoError]) -> Result[Ended, LifecycleError]
+    if !begun.compareAndSet(false, true) then fail("a lifecycle runs once")
+    var watches = Vector.empty[signal.Watch]()
+    for s in signals
+      signal.watch(s) match
+        Ok(w) -> watches = watches :+ w
+        Err(e) ->
+          code.store(StoppedCode)
+          return Err(SignalRefused(s, e))
+    val held = watches
+    val watcher = spawn(() -> relay(held))
+    defer watcher.join()
+    var started = 0
+    while started < services.length && requests.load() == 0
+      services(started).start() match
+        Ok(_) -> started += 1
+        Err(reason) -> return Err(StartFailed(services(started).name, reason, stopFirst(started)))
+    if requests.load() > 0 then return Ok(Ended(false, true, isForced(), stopFirst(started)))
+    val server = listen() match
+      Ok(s) -> s
+      Err(e) -> return Err(ListenFailed(e, stopFirst(started)))
+    code.store(ReadyCode)
+    while requests.load() == 0 && !server.isStopping() do sleep(Interval)
+    code.store(DrainingCode)
+    if !server.isStopping() then pause(grace)
+    server.stop()
+    val drained = awaitEnd(server)
+    Ok(Ended(true, drained, isForced(), stopFirst(started)))
+
+  // Serves `table` at `host` and `port` with `RouteTable.serve`'s other settings at their defaults, as
+  // `run` does; a server set otherwise, or at a Unix socket, is given to `run`.
+  serve(
+      table: RouteTable,
+      host: string,
+      port: int
+  ) -> Result[Ended, LifecycleError] = run(() -> table.serve(host, port))
+
+  // Stops the first `count` services, newest first, every one whatever the others answer, then marks
+  // the lifecycle stopped; answers the ones that failed, in the order they were stopped.
+  private stopFirst(count: int) -> Vector[StopFailure]
+    code.store(DrainingCode)
+    var failures = Vector.empty[StopFailure]()
+    var i = count - 1
+    while i >= 0
+      val s = services(i)
+      s.stop() match
+        Ok(_) -> ()
+        Err(reason) -> failures = failures :+ StopFailure(s.name, reason)
+      i -= 1
+    code.store(StoppedCode)
+    failures
+
+  // Turns each signal arriving on `watches` into a request to stop, until the lifecycle has stopped.
+  private relay(watches: Vector[signal.Watch])
+    while code.load() != StoppedCode
+      for w in watches
+        if w.take() then requestStop()
+      sleep(Interval)
+
+  // Waits for `d`, or less where the end is forced meanwhile.
+  private pause(d: Duration)
+    val until = monotonic() + d
+    loop
+      if isForced() then return
+      val left = until - monotonic()
+      if left.micros <= 0 then return
+      sleep(if left < Interval then left else Interval)
+
+  // Waits for every connection of the stopped `server` to end within the deadline, or less where the
+  // end is forced meanwhile; answers whether they all ended. One that has not goes on running.
+  private awaitEnd(server: TcpServer) -> bool
+    val ended = Promise[bool]()
+    spawn(() ->
+      server.join()
+      ended.tryComplete(true)
+      ())
+    val until = monotonic() + deadline
+    loop
+      val left = until - monotonic()
+      val slice = if left < Interval then left else Interval
+      if ended.future.await(slice).isDefined then return true
+      if isForced() || left.micros <= 0 then return false
