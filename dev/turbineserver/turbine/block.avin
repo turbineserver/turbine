@@ -32,6 +32,10 @@ private class RouterBlock(var current: Router)
 route(method: string, pattern: string, handler: Handler, using block: RouterBlock)
   block.current = block.current.route(method, pattern, handler)
 
+// Declares a route for `method` whose request body is streamed, as `Router.streaming` does.
+streaming(method: string, pattern: string, handler: Handler, using block: RouterBlock)
+  block.current = block.current.streaming(method, pattern, handler)
+
 // Declares a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
 get(pattern: string, handler: Handler, using block: RouterBlock) = route("GET", pattern, handler)
 

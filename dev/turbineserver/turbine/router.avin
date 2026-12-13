@@ -15,22 +15,27 @@ module dev.turbineserver.turbine
 // them, so `/caf%C3%A9` reaches the pattern `/café`, and `/a%2Fb` is one segment, `a/b`. A path's
 // trailing `/` is an empty last segment: `/users/` is not `/users`.
 
-import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, ServerRequest}
+import avin.io.IoError
+import avin.net.{ListenOptions, TcpServer}
+import avin.net.http
+import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, ServerListen, ServerMetrics, ServerRequest}
+import avin.net.tls.TlsSource
+import avin.time.{Duration, seconds}
 
 // What runs around a handler: given the handler it covers, it answers the one that runs in its
 // place, calling the one it was given or answering without it.
 type Middleware = @sendable (Handler) -> Handler
 
-// A route as a router declares it, its pattern relative to wherever the router is mounted, and for a
-// typed handler what it reads, which `compile` checks against the pattern.
-private data Declared(method: string, pattern: string, handler: Handler, reads: Option[Reads])
+// A route as a router declares it, its pattern relative to wherever the router is mounted, whether it
+// streams its body, and for a typed handler what it reads, which `compile` checks against the pattern.
+private data Declared(method: string, pattern: string, handler: Handler, streams: bool, reads: Option[Reads])
 
 // A router mounted under `prefix`.
 private data Mount(prefix: string, router: Router)
 
 // A route as the whole tree has it: its method, its full pattern from the root, its handler as it
-// was declared, and the middleware covering it, outermost first.
-data Endpoint(method: string, pattern: string, handler: Handler, middleware: Vector[Middleware])
+// was declared, the middleware covering it, outermost first, and whether it streams its body.
+data Endpoint(method: string, pattern: string, handler: Handler, middleware: Vector[Middleware], streams: bool)
 
 impl Endpoint
   // The handler with its middleware applied, the first of them outermost.
@@ -63,11 +68,21 @@ class Router(
   // The router with a route for `method`, a token such as `GET`, answering requests whose path
   // matches `pattern`, which begins with `/`.
   route(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler, None), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, handler, false, None), wraps, mounts)
 
-  // The router with a route for `method` answered by a typed handler.
+  // The router with a route for `method` whose request body is streamed: the server calls `handler`
+  // once the request's head is read, the body still on the connection, and `handler` reads it
+  // through `ServerRequest.bodyReader`, a piece at a time. Every other route's body is read whole
+  // before its handler is called, within the server's `maxBodyBytes`. The table's `streamsBody` tells
+  // the server which requests a streamed route answers, and `RouteTable.serve` gives it to the server.
+  // A typed handler streams by taking a `BodyStream`, through the verbs.
+  streaming(method: string, pattern: string, handler: Handler) -> Router =
+    Router(declared :+ Declared(method, pattern, handler, true, None), wraps, mounts)
+
+  // The router with a route for `method` answered by a typed handler, streaming its body where the
+  // handler reads it as it arrives.
   private typedRoute(method: string, pattern: string, t: Typed) -> Router =
-    Router(declared :+ Declared(method, pattern, t.handler, Some(t.reads)), wraps, mounts)
+    Router(declared :+ Declared(method, pattern, t.handler, t.reads.streams, Some(t.reads)), wraps, mounts)
 
   // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
   get(pattern: string, handler: Handler) -> Router = route("GET", pattern, handler)
@@ -205,7 +220,7 @@ class Router(
       parsed(e.pattern) match
         Err(problem) -> problems.addOne(MalformedPattern(e.method, e.pattern, problem))
         Ok(segs) ->
-          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)), p.chain)
+          val leaf = Leaf(e.method, e.pattern, segs, e.wrapped, segs.exists(s -> !isLiteral(s)), p.chain, e.streams)
           val key = e.method + " " + segs.map(shapeOf).mkString("/")
           seen.get(key) match
             Some(first) -> problems.addOne(conflict(e.method, first.pattern, e.pattern))
@@ -238,7 +253,7 @@ class Router(
         d.reads.flatMap(reads -> misfit(d.pattern, full, reads)) match
           Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
           None -> ()
-        found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware), chain))
+        found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware, d.streams), chain))
     for m in mounts
       prefixProblem(m.prefix) match
         Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
@@ -390,14 +405,16 @@ impl Display for RouteError
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
 
 // A compiled route: its method, full pattern and segments, its handler with its middleware applied,
-// whether it binds any parameter, and the chain of middleware covering it as scopes.
+// whether it binds any parameter, the chain of middleware covering it as scopes, and whether it
+// streams its body.
 private data Leaf(
     method: string,
     pattern: string,
     segs: Vector[Seg],
     handler: Handler,
     binds: bool,
-    chain: Vector[Wrap]
+    chain: Vector[Wrap],
+    streams: bool
 )
 
 private val noParams: Vector[(string, string)] = Vector.empty[(string, string)]()
@@ -550,8 +567,9 @@ data Dispatch
   // No route matches the path.
   NotFound
 
-// A compiled tree of routes: what `Router.compile` answers. Its `handle` is a `Handler`, given to
-// the engine's `serve` to answer every request by the tree; `endpoints` lists the routes it holds.
+// A compiled tree of routes: what `Router.compile` answers. `serve` serves it; or its `handle`, a
+// `Handler`, and its `streamsBody` are given to the engine's own `serve` to answer every request by
+// the tree; `endpoints` lists the routes it holds.
 class RouteTable(
     private val root: Node,
     private val prefixes: Reach,
@@ -585,6 +603,100 @@ class RouteTable(
     val page = errors
     val allow = allowed(matching).mkString(", ")
     covered(shared(matching.map(l -> l.chain)), _ -> rendered(page, 405).withHeader("Allow", allow))(request)
+
+  // Whether the route answering `request` streams its body: the engine's server asks it of each
+  // request once its head is read, as its `streamsBody`, and leaves the body on the connection where
+  // it answers true. It chooses the route as `handle` does, by method and decoded segments, a `HEAD`
+  // request taking the `GET` route that answers it, so a request is streamed exactly where the route
+  // `handle` gives it to was declared streaming; a request the table answers `404` or `405` is not.
+  streamsBody(request: ServerRequest) -> bool = streamsBody(request.method, request.segments)
+
+  // Whether the route answering a request of `method` whose path has the decoded `segments` streams
+  // its body.
+  streamsBody(method: string, segments: Vector[string]) -> bool = chosen(method, segments) match
+    Some(leaf) -> leaf.streams
+    None -> false
+
+  // Serves the table at `host` and `port` with the engine's `serve`, each setting as `serve` takes
+  // it: the table's `handle` answers every request, its `streamsBody` decides which bodies are
+  // streamed, and its error page renders the answers the server makes itself.
+  serve(
+      host: string,
+      port: int,
+      maxConnections: int = 1024,
+      readTimeout: Duration = seconds(30),
+      writeTimeout: Duration = seconds(30),
+      idleTimeout: Duration = seconds(5),
+      maxHeaderBytes: int = 16384,
+      maxBodyBytes: int = 1048576,
+      tls: Option[TlsSource] = None,
+      date: bool = true,
+      requestTimeout: Duration = seconds(60),
+      handshakeTimeout: Duration = seconds(10),
+      listen: ListenOptions = ServerListen,
+      headerTimeout: Duration = seconds(10),
+      maxHeaders: int = 100,
+      metrics: Option[ServerMetrics] = None
+  ) -> Result[TcpServer, IoError] =
+    http.serve(
+      host,
+      port,
+      r -> handle(r),
+      maxConnections = maxConnections,
+      readTimeout = readTimeout,
+      writeTimeout = writeTimeout,
+      idleTimeout = idleTimeout,
+      maxHeaderBytes = maxHeaderBytes,
+      maxBodyBytes = maxBodyBytes,
+      tls = tls,
+      errors = errors,
+      date = date,
+      requestTimeout = requestTimeout,
+      handshakeTimeout = handshakeTimeout,
+      listen = listen,
+      streamsBody = r -> streamsBody(r),
+      headerTimeout = headerTimeout,
+      maxHeaders = maxHeaders,
+      metrics = metrics
+    )
+
+  // Serves the table at the Unix socket `path` with the engine's `serveUnix`, as `serve` does at a
+  // host and port.
+  serveUnix(
+      path: string,
+      maxConnections: int = 1024,
+      readTimeout: Duration = seconds(30),
+      writeTimeout: Duration = seconds(30),
+      idleTimeout: Duration = seconds(5),
+      maxHeaderBytes: int = 16384,
+      maxBodyBytes: int = 1048576,
+      date: bool = true,
+      requestTimeout: Duration = seconds(60),
+      backlog: int = 128,
+      replacing: bool = false,
+      headerTimeout: Duration = seconds(10),
+      maxHeaders: int = 100,
+      metrics: Option[ServerMetrics] = None
+  ) -> Result[TcpServer, IoError] =
+    http.serveUnix(
+      path,
+      r -> handle(r),
+      maxConnections = maxConnections,
+      readTimeout = readTimeout,
+      writeTimeout = writeTimeout,
+      idleTimeout = idleTimeout,
+      maxHeaderBytes = maxHeaderBytes,
+      maxBodyBytes = maxBodyBytes,
+      errors = errors,
+      date = date,
+      requestTimeout = requestTimeout,
+      backlog = backlog,
+      replacing = replacing,
+      streamsBody = r -> streamsBody(r),
+      headerTimeout = headerTimeout,
+      maxHeaders = maxHeaders,
+      metrics = metrics
+    )
 
   private gathered(segments: Vector[string]) -> Vector[Leaf]
     val into = Buffer[Leaf]()

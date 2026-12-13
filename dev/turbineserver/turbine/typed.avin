@@ -10,7 +10,8 @@ module dev.turbineserver.turbine
 // `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's own
 // pattern, by position; any other input reads the rest of the request: a `Query` type the query
 // string, a `RouteData` type every field of one value, the raw `ServerRequest` the whole request, and
-// a body input, which an add-on supplies, the body. The result answers through `Reply`.
+// a body input, which an add-on supplies, the body read whole, and a `BodyStream` the body read as
+// it arrives, its route streaming its body. The result answers through `Reply`.
 //
 // A handler that does not fit its route's pattern is a `RouteError` of `compile`, never a surprise
 // at request time; a value that does not read as its type answers `400` naming it.
@@ -19,7 +20,17 @@ module dev.turbineserver.turbine
 // declares it. A parameter bound by the prefix a router is mounted under is reached by name, through
 // a `RouteData` field, so a router means the same wherever it is mounted.
 
-import avin.net.http.{FromParam, Handler, Invalid, Missing, ParamError, Response, ServerRequest}
+import avin.net.http.{
+  BodyReader,
+  FromParam,
+  Handler,
+  Invalid,
+  Missing,
+  ParamError,
+  Response,
+  ServerRequest,
+  streamedBodyLimit
+}
 import avin.uuid.Uuid
 
 // What an input is read from.
@@ -28,8 +39,10 @@ data Source
   FromSegment
   // The route's own `*name` parameter, the next by position.
   FromRest
-  // The request's body.
+  // The request's body, read whole before the handler is called.
   FromBody
+  // The request's body, read as it arrives: a route whose handler has such an input streams its body.
+  FromStream
   // Any other part of the request, or several parts of it.
   FromRequest
 
@@ -37,15 +50,23 @@ data Source
 // given the request and, for an input read from the path, the name of the pattern parameter it
 // stands at; other inputs are given the empty name and pass it by. An input that reads route
 // parameters by name says which in `named`, each with what it reads it as, so `compile` checks them
-// against the route's pattern; `problems` says what keeps the type from being read at all.
+// against the route's pattern; `problems` says what keeps the type from being read at all. An input
+// built of other inputs, as a `RouteData` type is, names in `bodies` the source of each of them that
+// reads the body, `FromBody` or `FromStream`, so `compile` sees every way a handler reads its body.
 //
 // A body input is the extension point for add-ons: a type whose `source` is `FromBody` and whose
-// `read` decodes `r.body`, answering the response a client gets where it cannot (`400`, `415`).
+// `read` decodes `r.body`, answering the response a client gets where it cannot (`400`, `415`); or
+// one whose `source` is `FromStream` and whose `read` reads `r.bodyReader`, its route then streaming
+// its body.
 trait Input
   static source() -> Source
   static read(r: ServerRequest, param: string) -> Result[Self, Response]
   static named() -> Vector[(string, Source)] = Vector.empty[(string, Source)]()
   static problems() -> Vector[HandlerProblem] = Vector.empty[HandlerProblem]()
+  static bodies() -> Vector[Source] = Vector.empty[Source]()
+
+// The source itself where it reads the body, none otherwise.
+private bodyOf(s: Source) -> Vector[Source] = if s == FromBody || s == FromStream then Vector(s) else Vector.empty[Source]()
 
 // The route parameter `name` read as a `T`, or a `400` naming it.
 private pathValue[T: FromParam](r: ServerRequest, name: string) -> Result[T, Response] =
@@ -83,6 +104,18 @@ impl Input for Uuid
 impl Input for ServerRequest
   static source() -> Source = FromRequest
   static read(r: ServerRequest, param: string) -> Result[ServerRequest, Response] = Ok(r)
+
+// The request's body read as it arrives. A typed handler with a `BodyStream` parameter makes its
+// route stream its body: the server calls the handler once the request's head is read, the body
+// still on the connection, and `reader` reads it a piece at a time, so an upload is never held whole.
+class BodyStream(private val request: ServerRequest)
+  // A reader of the body within `maxBytes` (100 MiB unless given), as `ServerRequest.bodyReader`
+  // answers one: readers taken of one request share its body, each reading on where the last left off.
+  reader(maxBytes: long = streamedBodyLimit) -> BodyReader = request.bodyReader(maxBytes)
+
+impl Input for BodyStream
+  static source() -> Source = FromStream
+  static read(r: ServerRequest, param: string) -> Result[BodyStream, Response] = Ok(BodyStream(r))
 
 // What a `*name` parameter matched: the rest of the path, its segments joined by `/`, empty where it
 // matched none.
@@ -141,8 +174,10 @@ trait RouteData: Input
 derive RouteData for T
   static source() -> Source = FromRequest
   static read(r: ServerRequest, param: string) -> Result[T, Response] = T.build(FieldReader(r, 0))
-  static named() -> Vector[(string, Source)] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector())).named
-  static problems() -> Vector[HandlerProblem] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector())).problems
+  static named() -> Vector[(string, Source)] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).named
+  static problems() -> Vector[HandlerProblem] =
+    T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).problems
+  static bodies() -> Vector[Source] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).bodies
 
 // Supplies a `RouteData` type's fields from a request, each read as its type's `Input` says;
 // `RouteData`'s template builds with it.
@@ -161,21 +196,22 @@ class FieldReader(private val r: ServerRequest, private var at: int): ShapeBuild
   missing[F: Input](f: FieldShape) -> Result[F, Response] =
     Err(Response.text(500, s"the field `${f.name}` is not read\n"))
 
-// What a `RouteData` type reads by name and what is wrong with its fields, gathered field by field;
-// `RouteData`'s template walks with it.
+// What a `RouteData` type reads by name, how its fields read the body and what is wrong with its
+// fields, gathered field by field; `RouteData`'s template walks with it.
 class FieldCheck(
     private val owner: string,
     val named: Vector[(string, Source)],
-    val problems: Vector[HandlerProblem]
+    val problems: Vector[HandlerProblem],
+    val bodies: Vector[Source]
 ): ShapeTypeVisitor
   override variant(v: VariantShape) -> FieldCheck = self
 
   field[F: Input](f: FieldShape) -> FieldCheck
     val fromPath = F.source() == FromSegment || F.source() == FromRest
-    if f.has(Bound) && !fromPath then FieldCheck(owner, named, problems :+ BoundNotFromPath(owner, f.name))
-    else if f.has(Bound) then FieldCheck(owner, named :+ (f.name, F.source()), problems)
-    else if fromPath then FieldCheck(owner, named, problems :+ UnmarkedPathField(owner, f.name))
-    else FieldCheck(owner, named ++ F.named(), problems ++ F.problems())
+    if f.has(Bound) && !fromPath then FieldCheck(owner, named, problems :+ BoundNotFromPath(owner, f.name), bodies)
+    else if f.has(Bound) then FieldCheck(owner, named :+ (f.name, F.source()), problems, bodies)
+    else if fromPath then FieldCheck(owner, named, problems :+ UnmarkedPathField(owner, f.name), bodies)
+    else FieldCheck(owner, named ++ F.named(), problems ++ F.problems(), bodies ++ bodyOf(F.source()) ++ F.bodies())
 
 // A value a typed handler may answer, and the response it is.
 trait Reply
@@ -220,6 +256,11 @@ data HandlerProblem
   UnmarkedPathField(owner: string, field: string)
   // The field `field` of the route data type `owner` is marked `@Bound` but is not read from the path.
   BoundNotFromPath(owner: string, field: string)
+  // The handler reads the body both whole and as it arrives: a streamed route has no body read
+  // whole, and a buffered one none left to stream.
+  BufferedAndStreamed
+  // The handler reads the body as it arrives in `count` inputs, which would share one body.
+  StreamedTwice(count: int)
 
 impl HandlerProblem
   // A phrase saying what is wrong.
@@ -234,13 +275,29 @@ impl HandlerProblem
       field
     ) -> s"the field `$field` of `$owner` is read from the path but is not marked `@Bound`"
     BoundNotFromPath(owner, field) -> s"the field `$field` of `$owner` is marked `@Bound` but is not read from the path"
+    BufferedAndStreamed -> "its handler reads the body both whole and as it arrives"
+    StreamedTwice(count) -> s"its handler reads the body as it arrives in $count inputs"
 
 impl Display for HandlerProblem
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
 
 // What a typed handler reads: each parameter's source in order, the route parameters it reads by name
-// with what it reads them as, and what is wrong with its input types.
-private data Reads(sources: Vector[Source], named: Vector[(string, Source)], problems: Vector[HandlerProblem])
+// with what it reads them as, what is wrong with its input types, and every way its inputs and their
+// fields read the body.
+private data Reads(
+    sources: Vector[Source],
+    named: Vector[(string, Source)],
+    problems: Vector[HandlerProblem],
+    bodies: Vector[Source]
+)
+
+impl Reads
+  // Whether the handler reads the body as it arrives, so its route streams its body.
+  streams -> bool = bodies.contains(FromStream)
+
+  // These reads followed by `other`'s.
+  plus(other: Reads) -> Reads =
+    Reads(sources ++ other.sources, named ++ other.named, problems ++ other.problems, bodies ++ other.bodies)
 
 // A typed function made into a handler for one pattern, with what it reads.
 private data Typed(handler: Handler, reads: Reads)
@@ -265,12 +322,12 @@ private slots(pattern: string, sources: Vector[Source]) -> Vector[string]
     else out.addOne("")
   out.toVector
 
-private reads1[A: Input]() -> Reads = Reads(Vector(A.source()), A.named(), A.problems())
+private reads1[A: Input]() -> Reads = Reads(Vector(A.source()), A.named(), A.problems(), bodyOf(A.source()) ++ A.bodies())
 
 private typed[O: Reply](pattern: string, @sendable h: () -> O) -> Typed =
   Typed(
     _ -> h().toReply(),
-    Reads(Vector.empty[Source](), Vector.empty[(string, Source)](), Vector.empty[HandlerProblem]())
+    Reads(Vector.empty[Source](), Vector.empty[(string, Source)](), Vector.empty[HandlerProblem](), Vector.empty[Source]())
   )
 
 private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typed
@@ -279,25 +336,13 @@ private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typ
 
 private typed[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Typed
   val at = slots(pattern, Vector(A.source(), B.source()))
-  val ra = reads1[A]()
-  val rb = reads1[B]()
-  Typed(
-    r -> A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).map(b -> h(a, b))).toReply(),
-    Reads(ra.sources ++ rb.sources, ra.named ++ rb.named, ra.problems ++ rb.problems)
-  )
+  Typed(r -> A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).map(b -> h(a, b))).toReply(), reads1[A]().plus(reads1[B]()))
 
 private typed[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Typed
   val at = slots(pattern, Vector(A.source(), B.source(), C.source()))
-  val ra = reads1[A]()
-  val rb = reads1[B]()
-  val rc = reads1[C]()
   Typed(
     r -> A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> C.read(r, at(2)).map(c -> h(a, b, c)))).toReply(),
-    Reads(
-      ra.sources ++ rb.sources ++ rc.sources,
-      ra.named ++ rb.named ++ rc.named,
-      ra.problems ++ rb.problems ++ rc.problems
-    )
+    reads1[A]().plus(reads1[B]()).plus(reads1[C]())
   )
 
 // The first thing keeping a handler that reads `reads` from fitting a route whose own pattern is
@@ -305,6 +350,9 @@ private typed[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable
 // either pattern is malformed, which `compile` reports on its own.
 private misfit(own: string, full: string, reads: Reads) -> Option[HandlerProblem]
   if reads.problems.nonEmpty then return Some(reads.problems(0))
+  val streamed = reads.bodies.count(b -> b == FromStream)
+  if streamed > 1 then return Some(StreamedTwice(streamed))
+  if streamed == 1 && reads.bodies.contains(FromBody) then return Some(BufferedAndStreamed)
   val ownSegs = parsed(own) match
     Ok(segs) -> segs.filter(s -> !isLiteral(s))
     Err(_) -> return None
