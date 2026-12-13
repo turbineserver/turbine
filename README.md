@@ -473,3 +473,60 @@ second signal must come at least that long after the first to force the end. A s
 answers from the lifecycle rather than from a flag of its own. Passing services to the functions that
 build routers is all the wiring there is: the compiler checks that each handler has what it uses, and
 nothing is looked up when a request comes.
+
+### Resources
+
+A service that makes a value, a database pool or a client, is a `Resource[T]`:
+`resource(name, open, close)` opens the value with `open`, answering `Err` with a reason where it
+cannot, and closes it with `close` (nothing by default). A resource is a `Service`, given to the
+lifecycle in the same list, opened in its order and closed in the reverse with the others. It is made
+before the lifecycle, so the routers are built with it, and a handler takes the value by `get()`:
+
+```avin
+import avin.threads.Atomic
+import dev.turbineserver.turbine.{get, lifecycle, resource, Resource, router, Router, service}
+
+// A pool of connections to `url`, which refuses queries once it is closed.
+class ShopPool(val url: string): Sendable
+  private val closed = Atomic(false)
+
+  query(sql: string) -> string = if closed.load() then fail("the pool is closed") else s"the rows of $sql"
+
+  close() = closed.store(true)
+
+// What the shop knows at its start, read from the pool once it is open.
+data Catalogue(items: string)
+
+routes(db: Resource[ShopPool], catalogue: Resource[Catalogue]) -> Router = router
+  get("/items", () -> db.get().query("items"))
+  get("/catalogue", () -> catalogue.get().items)
+
+main()
+  val db = resource(
+    "db",
+    () -> Ok(ShopPool("postgres://localhost/shop")),
+    pool ->
+      pool.close()
+      Ok(())
+  )
+  val catalogue = resource("catalogue", () -> Ok(Catalogue(db.get().query("catalogue"))))
+  val life = lifecycle([db, catalogue, service("mailer", () -> Ok(()))])
+  val table = routes(db, catalogue).compile().ok.get
+  life.serve(table, "0.0.0.0", 8080) match
+    Ok(_) -> ()
+    Err(e) -> eprintln(e.message)
+```
+
+`serve` opens `db`, then `catalogue`, whose `open` reads `db` by `get()`, since a resource listed
+earlier is open by then; then it starts `mailer` and listens. A failed `open` is a failed start: the
+resources and services before it are closed and stopped, newest first, and the server never listens.
+At the end `mailer` stops, then `catalogue` and `db` close, each even where one before it fails; a
+failed `close` is a `StopFailure`, and the value is gone either way.
+
+The server listens only once every resource is open and stops accepting before any closes, so in a
+handler `get()` always answers the value, read from any thread without a lock. Outside that time
+`get()` traps, naming the resource (in a handler, a `500`): code that reads a resource before the
+lifecycle has started it is wrong, and the trap says so rather than handing every handler an `Option`
+to unwrap. Code that may run outside that time asks `current()`, an `Option[T]`, or `isOpen()`. A
+request that is still running when the `deadline` passes may find its resources closed. A resource
+opens once per run: listed twice, its second open fails.

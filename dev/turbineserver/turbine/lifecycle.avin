@@ -7,7 +7,9 @@ module dev.turbineserver.turbine
 // stop, by `SIGTERM` or `SIGINT` or by `requestStop`, it drains: it stops being ready, keeps accepting
 // through a grace that lets a load balancer see it, stops accepting, gives the requests in flight a
 // deadline to finish, and then stops the services in the reverse of their order, every one even where
-// one before it fails. A second request to stop while it drains forces the program to end.
+// one before it fails. A second request to stop while it drains forces the program to end. A
+// `Resource` is a service that opens a value, a pool or a client, and holds it for the handlers
+// between its start and its stop.
 //
 // Its state, `Starting`, `Ready`, `Draining` and `Stopped`, may be read from any thread: a readiness
 // route answers ready exactly while it is `Ready`.
@@ -53,6 +55,54 @@ service(
     @sendable start: () -> Result[unit, string],
     @sendable stop: () -> Result[unit, string] = () -> Ok(())
 ) -> Service = FunctionService(name, start, stop)
+
+// A value the lifecycle opens before the server listens and closes once the requests in flight have
+// finished, a database pool or a client, and the service that does it: given to the lifecycle among its
+// services, it is opened in their order and closed in the reverse, as any service is. The value exists
+// only between the two, so the routers are built with the `Resource`, made before the lifecycle, and a
+// handler takes the value from it by `get()`; since the server listens only once every service has
+// started, a handler always finds it open. It may be read from any thread. A resource's `open` may
+// `get()` one listed before it, which is open by then.
+class Resource[T: Sendable] private (
+    private val label: string,
+    private val opening: @sendable () -> Result[T, string],
+    private val closing: @sendable (T) -> Result[unit, string],
+    private val held: Atomic[Option[T]]
+): Service
+  override name -> string = label
+
+  // Opens the value, answering `Err` with the reason where `open` does, or where it is open already.
+  override start() -> Result[unit, string]
+    if held.load().isDefined then return Err(s"the resource `$label` is open already")
+    held.store(Some(opening()?))
+    Ok(())
+
+  // Closes the value, answering `Err` with the reason where `close` does; it is gone either way. One
+  // that is not open is left alone.
+  override stop() -> Result[unit, string] = held.swap(None) match
+    Some(value) -> closing(value)
+    None -> Ok(())
+
+  // The value, between its opening and its closing; at any other time this traps, naming the
+  // resource, since a handler cannot run outside that time and other code that reads it there is
+  // wrong. A handler that traps is answered `500`.
+  get() -> T = held.load() match
+    Some(value) -> value
+    None -> fail(s"the resource `$label` is not open: it is opened when its lifecycle starts and closed when it stops")
+
+  // The value where it is open, or `None`: for code that may run before the lifecycle starts or after
+  // it stops.
+  current() -> Option[T] = held.load()
+
+  // Whether the value is open.
+  isOpen() -> bool = held.load().isDefined
+
+// A resource named `name` whose value `open` makes and `close` closes; see `Resource`.
+resource[T: Sendable](
+    name: string,
+    @sendable open: () -> Result[T, string],
+    @sendable close: (T) -> Result[unit, string] = _ -> Ok(())
+) -> Resource[T] = Resource(name, open, close, Atomic[Option[T]](None))
 
 // Where a lifecycle is: starting its services, serving and ready for traffic, draining once asked to
 // stop until its last service has stopped, or stopped.

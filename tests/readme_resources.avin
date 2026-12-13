@@ -1,0 +1,72 @@
+module tests
+
+// The README's resources example: a pool resource, a resource whose open reads the pool, and a plain
+// service, the routes built with the resources, served by `Lifecycle.run` and stopped by a request to
+// stop.
+import avin.net.http
+import avin.threads.{Atomic, sleep, spawn}
+import avin.time.millis
+import dev.turbineserver.turbine.{get, lifecycle, resource, Resource, router, Router, service}
+
+// A pool of connections to `url`, which refuses queries once it is closed.
+class ShopPool(val url: string): Sendable
+  private val closed = Atomic(false)
+
+  query(sql: string) -> string = if closed.load() then fail("the pool is closed") else s"the rows of $sql"
+
+  close() = closed.store(true)
+
+  isClosed() -> bool = closed.load()
+
+// What the shop knows at its start, read from the pool once it is open.
+data Catalogue(items: string)
+
+shopRoutes(db: Resource[ShopPool], catalogue: Resource[Catalogue]) -> Router = router
+  get("/items", () -> db.get().query("items"))
+  get("/catalogue", () -> catalogue.get().items)
+
+// The pool resource of the README's `main`.
+shopDb() -> Resource[ShopPool] =
+  resource(
+    "db",
+    () -> Ok(ShopPool("postgres://localhost/shop")),
+    pool ->
+      pool.close()
+      Ok(())
+  )
+
+// The README's `main`, compiled and not run, since it serves on port 8080 until a signal.
+readmeResourcesMain()
+  val db = shopDb()
+  val catalogue = resource("catalogue", () -> Ok(Catalogue(db.get().query("catalogue"))))
+  val life = lifecycle([db, catalogue, service("mailer", () -> Ok(()))])
+  val table = shopRoutes(db, catalogue).compile().ok.get
+  life.serve(table, "0.0.0.0", 8080) match
+    Ok(_) -> ()
+    Err(e) -> eprintln(e.message)
+
+@test("the README's shop opens its pool, then the catalogue from it, serves both, and closes them")
+readmeResourcesRun()
+  val db = shopDb()
+  val catalogue = resource("catalogue", () -> Ok(Catalogue(db.get().query("catalogue"))))
+  val life = lifecycle([db, catalogue, service("mailer", () -> Ok(()))], signals = [])
+  val table = shopRoutes(db, catalogue).compile().ok.get
+  val port = Atomic(0)
+  val client = spawn(() ->
+    while !life.isReady() do sleep(millis(5))
+    val base = s"http://127.0.0.1:${port.load()}"
+    val answers = s"${http.get(base + "/items").ok.get.text} / ${http.get(base + "/catalogue").ok.get.text}"
+    life.requestStop()
+    answers)
+  val held = Atomic[Option[ShopPool]](None)
+  val ended = life.run(() ->
+    held.store(Some(db.get()))
+    table.serve("127.0.0.1", 0) match
+      Ok(s) ->
+        port.store(s.port())
+        Ok(s)
+      Err(e) -> Err(e))
+  assertEq(client.join(), "the rows of items / the rows of catalogue")
+  assert(ended.ok.get.drained)
+  assert(held.load().get.isClosed())
+  assert(!db.isOpen() && !catalogue.isOpen())

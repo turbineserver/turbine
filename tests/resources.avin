@@ -1,0 +1,194 @@
+module tests
+
+// Lifecycle-managed values: resources opened in order among plain services and closed in the reverse, a
+// failed open closing the resources opened before it, a failed close not skipping the rest, `get()`
+// from many handlers at once, `get()` before the start and after the stop, a resource whose `open`
+// reads another, and a resource listed twice.
+
+import avin.net.http
+import avin.net.http.Response
+import avin.threads.{Atomic, sleep, spawn}
+import avin.time.{millis, seconds}
+
+import dev.turbineserver.turbine.{lifecycle, Resource, resource, router, StartFailed, StopFailure}
+import dev.turbineserver.turbine.testing.TestClient
+
+// A pool that counts the queries it answers and refuses them once closed.
+class FakePool(val url: string): Sendable
+  private val closed = Atomic(false)
+  private val queries = Atomic(0)
+
+  query(sql: string) -> string =
+    if closed.load() then fail("the pool is closed")
+    _ = queries.add(1)
+    s"$sql from $url"
+
+  close() = closed.store(true)
+
+  isClosed() -> bool = closed.load()
+
+  count() -> int = queries.load()
+
+// A resource holding a `FakePool` at `url` that logs `open name` and `close name`, failing its open
+// with `openFails` and its close with `closeFails` where they are not empty.
+pooled(
+    log: Log,
+    name: string,
+    url: string = "mem://db",
+    openFails: string = "",
+    closeFails: string = ""
+) -> Resource[FakePool] =
+  resource(
+    name,
+    () ->
+      log.add(s"open $name")
+      if openFails.isEmpty then Ok(FakePool(url)) else Err(openFails),
+    pool ->
+      log.add(s"close $name")
+      pool.close()
+      if closeFails.isEmpty then Ok(()) else Err(closeFails)
+  )
+
+@test("resources open in order among plain services, and close in the reverse")
+resourcesInOrder()
+  val log = Log()
+  val db = pooled(log, "db")
+  val cache = pooled(log, "cache")
+  val life = lifecycle([db, logged(log, "mailer"), cache, logged(log, "worker")], signals = [])
+  val ended = endedOf(life.run(() ->
+    log.add("listen")
+    assert(db.isOpen() && cache.isOpen())
+    life.requestStop()
+    compiled(router()).serve("127.0.0.1", 0)))
+  assert(ended.stopFailures.isEmpty)
+  assertEq(
+    log.all(),
+    [
+      "open db", "start mailer", "open cache", "start worker", "listen", "stop worker", "close cache", "stop mailer",
+      "close db"
+    ]
+  )
+  assert(!db.isOpen() && !cache.isOpen())
+
+@test("a failed open closes the resources and services opened before it, newest first, and the server never listens")
+failedOpenUnwinds()
+  val log = Log()
+  val db = pooled(log, "db")
+  val cache = pooled(log, "cache", openFails = "no memory")
+  val later = pooled(log, "later")
+  val life = lifecycle([db, logged(log, "mailer"), cache, later], signals = [])
+  val outcome = life.run(() ->
+    log.add("listen")
+    compiled(router()).serve("127.0.0.1", 0))
+  outcome match
+    Err(StartFailed(name, reason, failures)) ->
+      assertEq(s"$name: $reason", "cache: no memory")
+      assert(failures.isEmpty)
+    other -> fail(s"expected the open to fail, got $other")
+  assertEq(log.all(), ["open db", "start mailer", "open cache", "stop mailer", "close db"])
+  assert(!db.isOpen() && !cache.isOpen() && !later.isOpen())
+
+@test("a failed close is reported and the rest still close, the failed one's value gone too")
+failedCloseContinues()
+  val log = Log()
+  val db = pooled(log, "db", closeFails = "busy")
+  val cache = pooled(log, "cache", closeFails = "stuck")
+  val life = lifecycle([db, logged(log, "mailer"), cache], signals = [])
+  val ended = endedOf(life.run(() ->
+    life.requestStop()
+    compiled(router()).serve("127.0.0.1", 0)))
+  assertEq(ended.stopFailures, [StopFailure("cache", "stuck"), StopFailure("db", "busy")])
+  assertEq(log.all(), ["open db", "start mailer", "open cache", "close cache", "stop mailer", "close db"])
+  assert(!db.isOpen() && !cache.isOpen())
+
+@test("handlers on many threads get the one open value while the lifecycle serves")
+concurrentGets()
+  val log = Log()
+  val db = pooled(log, "db")
+  val table = compiled(router().get("/q/:n", req -> Response.text(200, db.get().query(req.param("n")))))
+  val life = lifecycle([db], signals = [])
+  val port = Atomic(0)
+  val client = spawn(() ->
+    while !life.isReady() do sleep(millis(5))
+    val base = s"http://127.0.0.1:${port.load()}"
+    val callers = Vector.tabulate(16, i -> spawn(() -> http.get(s"$base/q/$i").ok.get.text))
+    val answers = callers.map(t -> t.join())
+    life.requestStop()
+    answers)
+  val ended = endedOf(life.run(() ->
+    table.serve("127.0.0.1", 0) match
+      Ok(s) ->
+        port.store(s.port())
+        Ok(s)
+      Err(e) -> Err(e)))
+  assert(ended.drained)
+  assertEq(client.join(), Vector.tabulate(16, i -> s"$i from mem://db"))
+  assertEq(log.all(), ["open db", "close db"])
+
+@test("get() traps before the lifecycle starts and after it stops, answered 500 in a handler; current() is None then")
+getOutsideTheWindow()
+  val log = Log()
+  val db = pooled(log, "db")
+  val table = compiled(router().get("/q", _ -> Response.text(200, db.get().query("q"))))
+  val before = TestClient.served(table)
+  assertEq(before.get("/q").status, 500)
+  before.close()
+  assert(db.current().isEmpty)
+  assert(!db.isOpen())
+  val life = lifecycle([db], signals = [])
+  val seen = Atomic("")
+  _ = endedOf(life.run(() ->
+    seen.store(db.get().query("inside"))
+    life.requestStop()
+    compiled(router()).serve("127.0.0.1", 0)))
+  assertEq(seen.load(), "inside from mem://db")
+  val after = TestClient.served(table)
+  assertEq(after.get("/q").status, 500)
+  after.close()
+  assert(db.current().isEmpty)
+  assertEq(log.all(), ["open db", "close db"])
+
+@test("a resource's open may get one listed before it, which closes after it")
+dependentResource()
+  val log = Log()
+  val db = pooled(log, "db", url = "mem://main")
+  val report = resource(
+    "report",
+    () ->
+      log.add("open report")
+      Ok(db.get().query("totals")),
+    text ->
+      log.add(s"close report ($text)")
+      Ok(())
+  )
+  val life = lifecycle([db, report], signals = [])
+  val seen = Atomic("")
+  _ = endedOf(life.run(() ->
+    seen.store(report.get())
+    life.requestStop()
+    compiled(router()).serve("127.0.0.1", 0)))
+  assertEq(seen.load(), "totals from mem://main")
+  assertEq(log.all(), ["open db", "open report", "close report (totals from mem://main)", "close db"])
+
+@test("a resource without a close is dropped at the stop")
+resourceWithoutClose()
+  val name = resource("name", () -> Ok("turbine"))
+  val life = lifecycle([name], signals = [])
+  val seen = Atomic("")
+  _ = endedOf(life.run(() ->
+    seen.store(name.get())
+    life.requestStop()
+    compiled(router()).serve("127.0.0.1", 0)))
+  assertEq(seen.load(), "turbine")
+  assert(name.current().isEmpty)
+
+@test("a resource listed twice fails its second open, and the first is closed")
+resourceListedTwice()
+  val log = Log()
+  val db = pooled(log, "db")
+  val life = lifecycle([db, db], signals = [])
+  life.run(() -> compiled(router()).serve("127.0.0.1", 0)) match
+    Err(StartFailed(name, reason, _)) -> assertEq(s"$name: $reason", "db: the resource `db` is open already")
+    other -> fail(s"expected the second open to fail, got $other")
+  assertEq(log.all(), ["open db", "close db"])
+  assert(!db.isOpen())
