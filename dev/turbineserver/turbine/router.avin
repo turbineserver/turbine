@@ -78,7 +78,13 @@ private data Scope(segs: Vector[Seg], chain: Vector[Wrap])
 private val noWraps: Vector[Wrap] = Vector.empty[Wrap]()
 
 // A router with no routes, no middleware, no error format and nothing mounted.
-router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware](), Vector.empty[Mount](), None)
+router() -> Router = Router(
+  Vector.empty[Declared](),
+  Vector.empty[Middleware](),
+  Vector.empty[Mount](),
+  Vector.empty[bool](),
+  None
+)
 
 // A tree of routes: those this router declares, the middleware that covers them, the format their
 // errors are rendered in, and the routers mounted under it. Every method answers a new router; the one
@@ -87,12 +93,13 @@ class Router private (
     private val declared: Vector[Declared],
     private val wraps: Vector[Middleware],
     private val mounts: Vector[Mount],
+    private val order: Vector[bool],
     private val format: Option[ErrorFormat]
 ): Sendable
   // The router with a route for `method`, a token such as `GET`, answering requests whose path
   // matches `pattern`, which begins with `/`.
   route(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler, false, None), wraps, mounts, format)
+    Router(declared :+ Declared(method, pattern, handler, false, None), wraps, mounts, order :+ false, format)
 
   // The router with a route for `method` whose request body is streamed: the server calls `handler`
   // once the request's head is read, the body still on the connection, and `handler` reads it
@@ -101,12 +108,18 @@ class Router private (
   // the server which requests a streamed route answers, and `RouteTable.serve` gives it to the server.
   // A typed handler streams by taking a `BodyStream`, through the verbs.
   streaming(method: string, pattern: string, handler: Handler) -> Router =
-    Router(declared :+ Declared(method, pattern, handler, true, None), wraps, mounts, format)
+    Router(declared :+ Declared(method, pattern, handler, true, None), wraps, mounts, order :+ false, format)
 
   // The router with a route for `method` answered by a typed handler, streaming its body where the
   // handler reads it as it arrives.
   private typedRoute(method: string, pattern: string, t: Typed) -> Router =
-    Router(declared :+ Declared(method, pattern, t.handler, t.reads.streams, Some(t.reads)), wraps, mounts, format)
+    Router(
+      declared :+ Declared(method, pattern, t.handler, t.reads.streams, Some(t.reads)),
+      wraps,
+      mounts,
+      order :+ false,
+      format
+    )
 
   // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
   get(pattern: string, handler: Handler) -> Router = route("GET", pattern, handler)
@@ -195,7 +208,7 @@ class Router private (
   // prefix it is mounted at that no route answers, which the table answers `404` or `405` through
   // it; and no request outside it. The middleware run in the order written, the first outermost,
   // after any this router already has and inside any of the routers it is mounted in.
-  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts, format)
+  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts, order, format)
 
   // The router with `errors` rendering every error answered in its subtree, in place of any format it
   // set before: the errors of its own routes and of every router mounted under it that sets none of
@@ -203,16 +216,23 @@ class Router private (
   // traps, and the `404` and `405` the table answers under the prefix it is mounted at, which are
   // rendered by the format every router mounted at the most specific prefix the path reaches shares,
   // as their middleware is. The root's format renders too what the server answers itself.
-  errorFormat(errors: ErrorFormat) -> Router = Router(declared, wraps, mounts, Some(errors))
+  errorFormat(errors: ErrorFormat) -> Router = Router(declared, wraps, mounts, order, Some(errors))
 
   // The router with `child` mounted under `prefix`: each of `child`'s routes is reached at `prefix`
   // followed by its pattern, a pattern of `/` at `prefix` itself. A prefix is `/`, mounting `child` at
   // this router's own root, or begins with `/` and does not end with one, and may bind parameters
   // with `:name` segments but holds no `*name` segment.
-  mount(prefix: string, child: Router) -> Router = Router(declared, wraps, mounts :+ Mount(prefix, child), format)
+  mount(prefix: string, child: Router) -> Router = Router(
+    declared,
+    wraps,
+    mounts :+ Mount(prefix, child),
+    order :+ true,
+    format
+  )
 
   // Every route of the tree with its full pattern and the middleware covering it, in the order the
-  // tree declares them, a router's own routes before those mounted under it. A route whose method is
+  // tree declares them: routes and mounts as written, a mounted router's routes where its `mount` is.
+  // Several verbs on one path are listed in the order declared. A route whose method is
   // not a token or whose pattern does not begin with `/`, and every route under a mount whose prefix
   // is malformed, is left out; `compile` reports them.
   endpoints() -> Vector[Endpoint]
@@ -281,19 +301,32 @@ class Router private (
     val chain = outer ++ wraps.map(m -> Around(id, m)) ++ format.map(f -> Renders(id, f)).toVector
     scopes.addOne(Scope(prefixSegs(prefix), chain))
     val middleware = middlewareOf(chain)
-    for d in declared
-      val full = joined(prefix, d.pattern)
-      if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
-      else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
+    var nextRoute = 0
+    var nextMount = 0
+    for isMount in order
+      if isMount then
+        val m = mounts(nextMount)
+        nextMount = nextMount + 1
+        prefixProblem(m.prefix) match
+          Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
+          None -> m.router.collect(
+            if m.prefix == "/" then prefix else prefix + m.prefix,
+            chain,
+            found,
+            scopes,
+            problems
+          )
       else
-        d.reads.flatMap(reads -> misfit(d.pattern, full, reads)) match
-          Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
-          None -> ()
-        found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware, d.streams), chain))
-    for m in mounts
-      prefixProblem(m.prefix) match
-        Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
-        None -> m.router.collect(if m.prefix == "/" then prefix else prefix + m.prefix, chain, found, scopes, problems)
+        val d = declared(nextRoute)
+        nextRoute = nextRoute + 1
+        val full = joined(prefix, d.pattern)
+        if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
+        else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
+        else
+          d.reads.flatMap(reads -> misfit(d.pattern, full, reads)) match
+            Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
+            None -> ()
+          found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware, d.streams), chain))
 
 // The segments of a full mount prefix, none for the root.
 private prefixSegs(prefix: string) -> Vector[Seg] =

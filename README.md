@@ -390,5 +390,6 @@ one pattern (its mount prefixes counted), a pattern not beginning with `/`, a me
 token, and a malformed mount prefix. Each problem is a `RouteError` naming the full patterns of the
 routes it concerns. The table's `serve` and `serveUnix` serve it; its `handle` is the `Handler`
 the engine's `serve` takes and its `streamsBody` that `serve`'s `streamsBody`; its `dispatch` says how
-it would answer a request without running a handler, and `endpoints` lists every route with its full
+it would answer a request without running a handler, and `endpoints` lists every route, in the order the
+code declares routes and mounts, with its full
 pattern, its middleware and whether it streams its body.

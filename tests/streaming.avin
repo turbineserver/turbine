@@ -85,7 +85,7 @@ underMounts()
   assert(!streams(table, "POST", "/avatar"))
   assertEq(
     streamedEndpoints(table),
-    ["POST /api/import", "POST /api/users/:id/avatar", "POST /v2/import", "POST /v2/users/:id/avatar"]
+    ["POST /api/users/:id/avatar", "POST /api/import", "POST /v2/users/:id/avatar", "POST /v2/import"]
   )
 
 @test("the block form declares streaming routes, in scopes and beside typed ones")

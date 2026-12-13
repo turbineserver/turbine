@@ -366,3 +366,26 @@ blockMalformed()
   assertEq(problems(block), problems(built))
   assertEq(problems(block).map(p -> p.message), problems(built).map(p -> p.message))
   assertEq(problems(block).length, 4)
+
+@test("a block lists endpoints in declaration order across routes, mounts and nested scopes")
+blockEndpointOrder()
+  val child = router().get("/c1", say("c1")).get("/c2", say("c2"))
+  val api = router
+    get("/a", say("a"))
+    scope("/s")
+      get("/s1", say("s1"))
+      scope("/t")
+        get("/t1", say("t1"))
+        mount("/m", child)
+        post("/t1", say("t1p"))
+      get("/s2", say("s2"))
+    mount("/b", child)
+    get("/z", say("z"))
+  assertEq(
+    api.endpoints().map(e -> s"${e.method} ${e.pattern}"),
+    [
+      "GET /a", "GET /s/s1", "GET /s/t/t1", "GET /s/t/m/c1", "GET /s/t/m/c2", "POST /s/t/t1", "GET /s/s2", "GET /b/c1",
+      "GET /b/c2", "GET /z"
+    ]
+  )
+  assertEq(compiled(api).endpoints.map(e -> e.pattern).length, 10)

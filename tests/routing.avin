@@ -281,7 +281,7 @@ mountAtRoot()
   assertEq(got(table, "/"), "200 root")
   assertEq(got(table, "/a"), "200 a")
   assertEq(got(table, "/b"), "200 b")
-  assertEq(table.endpoints.map(e -> e.pattern), Vector("/b", "/", "/a"))
+  assertEq(table.endpoints.map(e -> e.pattern), Vector("/", "/a", "/b"))
 
 @test("a route of `/` under a prefix answers the prefix itself, as the engine joins them")
 rootUnderPrefix()
@@ -339,3 +339,45 @@ dispatchValue()
     other -> fail(s"expected a match, got ${shown(other)}")
   assertEq(shown(table.dispatch("POST", ["users", "7"])), "405 GET, HEAD")
   assertEq(shown(table.dispatch("GET", ["nobody"])), "404")
+
+@test("endpoints list routes and mounts in the order they are declared")
+endpointsInDeclarationOrder()
+  val child = router().get("/x", say("x")).get("/y", say("y"))
+  val tree = router().get("/a", say("a")).mount("/b", child).get("/c", say("c"))
+  assertEq(tree.endpoints().map(e -> e.pattern), Vector("/a", "/b/x", "/b/y", "/c"))
+  assertEq(compiled(tree).endpoints.map(e -> e.pattern), Vector("/a", "/b/x", "/b/y", "/c"))
+
+@test("endpoints list nested mounts in declaration order at every depth")
+endpointsNestedOrder()
+  val leaf = router().get("/1", say("1")).mount("/deep", router().get("/2", say("2"))).get("/3", say("3"))
+  val tree = router().mount("/m", leaf).get("/z", say("z")).mount("/n", router().get("/4", say("4")))
+  assertEq(
+    tree.endpoints().map(e -> e.pattern),
+    Vector("/m/1", "/m/deep/2", "/m/3", "/z", "/n/4")
+  )
+
+@test("endpoints list a mount at `/` where it is declared")
+endpointsMountAtRootOrder()
+  val tree = router().get("/a", say("a")).mount("/", router().get("/b", say("b"))).get("/c", say("c"))
+  assertEq(tree.endpoints().map(e -> e.pattern), Vector("/a", "/b", "/c"))
+
+@test("endpoints list several verbs on one path in the order declared")
+endpointsVerbOrder()
+  val tree = router().post("/r", say("p")).get("/r", say("g")).mount(
+    "/m",
+    router().put("/r", say("u"))
+  ).delete("/r", say("d"))
+  assertEq(tree.endpoints().map(e -> s"${e.method} ${e.pattern}"), Vector("POST /r", "GET /r", "PUT /m/r", "DELETE /r"))
+
+@test("the order of declaration changes the listing and not what a request is answered")
+dispatchIndependentOfListing()
+  val child = router().get("/me", say("me")).get("/:id", say("user"))
+  val first = compiled(router().get("/users/*rest", say("rest")).mount("/users", child).get("/", say("root")))
+  val second = compiled(router().mount("/users", child).get("/", say("root")).get("/users/*rest", say("rest")))
+  assertEq(first.endpoints.map(e -> e.pattern), Vector("/users/*rest", "/users/me", "/users/:id", "/"))
+  assertEq(second.endpoints.map(e -> e.pattern), Vector("/users/me", "/users/:id", "/", "/users/*rest"))
+  for target in ["/", "/users/me", "/users/7", "/users/7/x", "/users", "/nowhere"]
+    assertEq(got(first, target), got(second, target))
+  assertEq(got(first, "/users/me"), "200 me")
+  assertEq(got(first, "/users/7"), "200 user id=7")
+  assertEq(got(first, "/users/7/x"), "200 rest rest=7/x")
