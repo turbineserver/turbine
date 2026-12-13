@@ -384,3 +384,16 @@ servesTyped()
   assertEq(s"${bad.status} ${bad.text.trim}", "400 the route parameter `id` is `seven`, which is not a long")
   assertEq(http.post(base + "/notes/2", "hi", "text/plain").ok.get.text, "2: hi")
   assertEq(http.delete(base + "/notes/2").ok.get.status, 204)
+
+@test("a typed lambda taking only the request answers any reply, and a Response still takes the raw form")
+requestOnly()
+  val table = compiled(
+    router().get("/text", (r: ServerRequest) -> s"text ${r.path}").get("/none", (r: ServerRequest) -> ()).get(
+      "/resp",
+      (r: ServerRequest) -> Response.text(201, "made")
+    ).get("/untyped", r -> Response.text(202, s"raw ${r.path}"))
+  )
+  assertEq(got(table, "/text"), "200 text /text")
+  assertEq(got(table, "/none"), "204 ")
+  assertEq(got(table, "/resp"), "201 made")
+  assertEq(got(table, "/untyped"), "202 raw /untyped")

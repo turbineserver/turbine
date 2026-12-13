@@ -18,7 +18,7 @@ module dev.turbineserver.turbine
 import avin.io.IoError
 import avin.net.{ListenOptions, TcpServer}
 import avin.net.http
-import avin.net.http.{ErrorPage, Handler, plainError, reasonPhrase, Response, ServerListen, ServerMetrics, ServerRequest}
+import avin.net.http.{ErrorPage, Handler, plainError, rendered, Response, ServerListen, ServerMetrics, ServerRequest}
 import avin.net.tls.TlsSource
 import avin.time.{Duration, seconds}
 
@@ -60,7 +60,7 @@ router() -> Router = Router(Vector.empty[Declared](), Vector.empty[Middleware]()
 
 // A tree of routes: those this router declares, the middleware that covers them, and the routers
 // mounted under it. Every method answers a new router; the one it was called on is unchanged.
-class Router(
+class Router private (
     private val declared: Vector[Declared],
     private val wraps: Vector[Middleware],
     private val mounts: Vector[Mount]
@@ -570,7 +570,7 @@ data Dispatch
 // A compiled tree of routes: what `Router.compile` answers. `serve` serves it; or its `handle`, a
 // `Handler`, and its `streamsBody` are given to the engine's own `serve` to answer every request by
 // the tree; `endpoints` lists the routes it holds.
-class RouteTable(
+class RouteTable private (
     private val root: Node,
     private val prefixes: Reach,
     val endpoints: Vector[Endpoint],
@@ -706,8 +706,3 @@ class RouteTable(
   private chosen(method: string, segments: Vector[string]) -> Option[Leaf] = find(root, segments, 0, method) match
     Some(leaf) -> Some(leaf)
     None -> if method == "HEAD" then find(root, segments, 0, "GET") else None
-
-// `page`'s rendering of `status`, carrying that status whatever `page` answered.
-private rendered(page: ErrorPage, status: int) -> Response
-  val r = page(status)
-  Response(status, reasonPhrase(status), r.headers, r.body, r.streamed)
