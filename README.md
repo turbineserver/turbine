@@ -504,6 +504,25 @@ answers from the lifecycle rather than from a flag of its own. Passing services 
 build routers is all the wiring there is: the compiler checks that each handler has what it uses, and
 nothing is looked up when a request comes.
 
+### Restarting without dropping requests
+
+`serve` takes the socket options to listen with, `listen`, the engine's `ServerListen` unless given
+others. With `reusePort = true` a new process binds the port the old one still listens on, so a
+deploy is: start the new process, then signal the old one. The old lifecycle drains (its in-flight
+requests finish within the `deadline`) and the process exits, while the new one has been answering
+since it bound.
+
+```avin
+val sharing = ListenOptions(reusePort = true, connections = ServerListen.connections)
+life.serve(table, "0.0.0.0", 8080, listen = sharing)
+```
+
+Every process sharing the port sets `reusePort`; one that does not fails to bind with the engine's
+error. While both listen, the system decides which gets each new connection: Linux spreads them
+across both, so for a moment the old process still receives some, while macOS gives them to the newest
+listener. The old process finishes what it received as part of its drain; a connection already
+waiting in its queue when it stops accepting may be refused, which a load balancer's retry covers.
+
 ### Resources
 
 A service that makes a value, a database pool or a client, is a `Resource[T]`:

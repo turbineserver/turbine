@@ -15,7 +15,8 @@ module dev.turbineserver.turbine
 // route answers ready exactly while it is `Ready`.
 
 import avin.io.IoError
-import avin.net.TcpServer
+import avin.net.{ListenOptions, TcpServer}
+import avin.net.http.ServerListen
 import avin.process
 import avin.signal
 import avin.threads.{Atomic, Promise, sleep, spawn}
@@ -272,13 +273,16 @@ class Lifecycle private (
     val drained = awaitEnd(server)
     Ok(Ended(true, drained, isForced(), stopFirst(started)))
 
-  // Serves `table` at `host` and `port` with `RouteTable.serve`'s other settings at their defaults, as
-  // `run` does; a server set otherwise, or at a Unix socket, is given to `run`.
+  // Serves `table` at `host` and `port` with the socket options `listen` (the engine's `ServerListen`
+  // unless given others; `reusePort = true` lets a new process bind the port while this one drains) and
+  // `RouteTable.serve`'s other settings at their defaults, as `run` does; a server set otherwise, or at
+  // a Unix socket, is given to `run`.
   serve(
       table: RouteTable,
       host: string,
-      port: int
-  ) -> Result[Ended, LifecycleError] = run(() -> table.serve(host, port))
+      port: int,
+      listen: ListenOptions = ServerListen
+  ) -> Result[Ended, LifecycleError] = run(() -> table.serve(host, port, listen = listen))
 
   // Stops the first `count` services, newest first, every one whatever the others answer, then marks
   // the lifecycle stopped; answers the ones that failed, in the order they were stopped.

@@ -8,9 +8,9 @@ module tests
 
 import avin.io
 import avin.io.IoError
-import avin.net.TcpServer
+import avin.net.{ListenOptions, TcpServer}
 import avin.net.http
-import avin.net.http.Response
+import avin.net.http.{Response, ServerListen}
 import avin.process
 import avin.signal
 import avin.threads.{Atomic, sleep, spawn}
@@ -398,3 +398,95 @@ lifecycleServesTable()
   assertEq(endedOf(life.serve(table, "127.0.0.1", 0)), Ended(true, true, false, []))
   stopper.join()
   assertEq(log.all(), ["start db", "stop db"])
+
+// Socket options that let several servers, in this program or others, bind one port.
+val sharing: ListenOptions = ListenOptions(reusePort = true, connections = ServerListen.connections)
+
+// A table whose `/who` answers `name`.
+named(name: string) -> RouteTable = compiled(router().get("/who", _ -> Response.text(200, name)))
+
+@test("a second server binds the port of a draining one with reusePort, and answers once the first has ended")
+restartWithReusePort()
+  val life = lifecycle([], signals = [])
+  val first = Atomic[Option[TcpServer]](None)
+  val running = spawn(() ->
+    endedOf(life.run(() ->
+      named("old").serve("127.0.0.1", 0, listen = sharing) match
+        Ok(s) ->
+          first.store(Some(s))
+          Ok(s)
+        Err(e) -> Err(e))))
+  awaitReady(life)
+  val port = first.load().get.port()
+  val base = s"http://127.0.0.1:$port"
+  val second = named("new").serve("127.0.0.1", port, listen = sharing).ok.get
+  assertEq(second.port(), port)
+  // The system decides which of the two answers a new connection (some share them, some give them all
+  // to the newest listener); either answers every one.
+  var answers = Vector.empty[string]()
+  for i in 0 ..< 20 do answers = answers :+ described(http.get(base + "/who"))
+  assert(answers.forall(a -> a == "200 old" || a == "200 new"))
+  life.requestStop()
+  assertEq(running.join(), Ended(true, true, false, []))
+  var after = Vector.empty[string]()
+  for i in 0 ..< 20 do after = after :+ described(http.get(base + "/who"))
+  assertEq(after.distinct, ["200 new"])
+  second.stop()
+  second.join()
+
+@test("a request in flight on the old server finishes while the new one answers the rest")
+restartDrainsInFlight()
+  val log = Log()
+  val life = lifecycle([], deadline = seconds(10), signals = [])
+  val first = Atomic[Option[TcpServer]](None)
+  val table = compiled(router().get("/nap", _ ->
+    sleep(millis(300))
+    log.add("answered")
+    Response.text(200, "old nap")))
+  val running = spawn(() ->
+    endedOf(life.run(() ->
+      table.serve("127.0.0.1", 0, listen = sharing) match
+        Ok(s) ->
+          first.store(Some(s))
+          Ok(s)
+        Err(e) -> Err(e))))
+  awaitReady(life)
+  val port = first.load().get.port()
+  val base = s"http://127.0.0.1:$port"
+  val napper = spawn(() -> described(http.get(base + "/nap")))
+  sleep(millis(100))
+  life.requestStop()
+  assertEq(running.join(), Ended(true, true, false, []))
+  assertEq(napper.join(), "200 old nap")
+  assertEq(log.all(), ["answered"])
+
+@test("without reusePort a second server cannot bind the port a first one holds")
+secondBindWithoutReusePortFails()
+  val first = named("old").serve("127.0.0.1", 0).ok.get
+  val port = first.port()
+  assert(named("new").serve("127.0.0.1", port).isErr)
+  assertEq(described(http.get(s"http://127.0.0.1:$port/who")), "200 old")
+  first.stop()
+  first.join()
+
+@test("a second server with reusePort cannot bind beside a first one that did not set it")
+reusePortNeedsBothSides()
+  val first = named("old").serve("127.0.0.1", 0).ok.get
+  assert(named("new").serve("127.0.0.1", first.port(), listen = sharing).isErr)
+  first.stop()
+  first.join()
+
+@test("Lifecycle.serve takes the listen options and drains a server that shares its port")
+lifecycleServeTakesListen()
+  val life = lifecycle([], signals = [])
+  val other = named("other").serve("127.0.0.1", 0, listen = sharing).ok.get
+  val stopper = spawn(() ->
+    awaitReady(life)
+    life.requestStop())
+  assertEq(
+    endedOf(life.serve(compiled(router()), "127.0.0.1", other.port(), listen = sharing)),
+    Ended(true, true, false, [])
+  )
+  stopper.join()
+  other.stop()
+  other.join()

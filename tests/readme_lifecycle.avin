@@ -2,11 +2,12 @@ module tests
 
 // The README's lifecycle example: a pool service and a service of two functions, the routes built with
 // the pool and the lifecycle, served by `Lifecycle.serve` and stopped by a request to stop.
+import avin.net.ListenOptions
 import avin.net.http
-import avin.net.http.Response
+import avin.net.http.{Response, ServerListen}
 import avin.threads.{Atomic, sleep, spawn}
 import avin.time.{millis, seconds}
-import dev.turbineserver.turbine.{get, lifecycle, Lifecycle, router, Router, service, Service}
+import dev.turbineserver.turbine.{get, lifecycle, Lifecycle, router, Router, RouteTable, service, Service}
 
 // A pool of database connections, opened before the server listens and closed once it has drained.
 class ReadmePool(val url: string): Service
@@ -71,3 +72,8 @@ readmeShopRuns()
   assert(ended.ok.get.drained)
   assert(!pool.isOpen())
   assertEq(mailed.load(), 1)
+
+// The README's restart example: the socket options that let a new process bind the port of a draining one.
+readmeRestartMain(life: Lifecycle, table: RouteTable)
+  val sharing = ListenOptions(reusePort = true, connections = ServerListen.connections)
+  _ = life.serve(table, "0.0.0.0", 8080, listen = sharing)
