@@ -167,3 +167,11 @@ mount(prefix: string, child: Router, using block: RouterBlock)
 // Mounts the router `body` declares under `prefix`: the block's routes are reached at `prefix`
 // followed by their patterns, and its `use` covers only them.
 scope(prefix: string, body: (using RouterBlock) -> unit, using block: RouterBlock) = mount(prefix, router(body))
+
+// Places `child` to answer requests for a host `pattern` matches, as `Router.host` does.
+host(pattern: string, child: Router, using block: RouterBlock)
+  block.current = block.current.host(pattern, child)
+
+// Places the router `body` declares to answer requests for a host `pattern` matches, as
+// `Router.host` does: its `use` covers only its own routes.
+host(pattern: string, body: (using RouterBlock) -> unit, using block: RouterBlock) = host(pattern, router(body))

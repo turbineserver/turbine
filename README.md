@@ -282,6 +282,36 @@ leaves the peer as the client. From any other peer the forwarding headers are re
 the root, so it covers the table's `404` and `405` too, and before anything that sets a body
 decoding.
 
+### Several sites on one port
+
+`host(pattern, router)` places a router to answer only requests for a host its pattern matches, so
+one server answers several sites or APIs. A pattern is a name, `api.example.com`, or a name whose
+first label is `*`, matching exactly one label more: `*.example.com` matches `www.example.com` but
+neither `example.com` nor `a.b.example.com`. A request goes to the routes of the exact name its
+host matches, else of the `*` pattern, else to the routes outside any `host`; among those alone it
+is routed by path, and answered `404` or `405` past them, so one site's routes never answer
+another's requests:
+
+```avin
+val app = router
+  get("/", _ -> Response.text(200, "the main site"))
+  host("api.example.com")
+    use(traced)
+    get("/users/:id", user)
+  host("*.example.com")
+    get("/", r -> Response.text(200, s"the site of ${r.host.getOrElse("-")}"))
+```
+
+As a builder, `router().get("/", home).host("api.example.com", api).host("*.example.com", sites)`.
+
+The host is compared as `ServerRequest.host` gives it, ignoring case, its port and a trailing `.`;
+a request without one goes to the routes outside any `host`. A `host`'s router nests mounts and
+middleware as a mounted router does, inside the middleware of the router it is placed in, and its
+error format renders its `404`s. `endpoints` names each route's host pattern. `compile` refuses a
+malformed pattern, two `host`s of one pattern and a `host` inside another's router. The route is
+chosen before any middleware runs, so a host forwarded by a proxy that `trustedProxies`, attached
+with `use`, believes does not choose it: the proxy's `Host` header does.
+
 ### Streamed request bodies
 
 A route's request body is read whole before its handler is called, within the server's

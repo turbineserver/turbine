@@ -30,12 +30,21 @@ type Middleware = @sendable (Handler) -> Handler
 // streams its body, and for a typed handler what it reads, which `compile` checks against the pattern.
 private data Declared(method: string, pattern: string, handler: Handler, streams: bool, reads: Option[Reads])
 
-// A router mounted under `prefix`.
-private data Mount(prefix: string, router: Router)
+// A router mounted under `prefix`, answering only requests for a host `host` matches where it
+// gives a host pattern, as written.
+private data Mount(prefix: string, router: Router, host: Option[string])
 
 // A route as the whole tree has it: its method, its full pattern from the root, its handler as it
-// was declared, the middleware covering it, outermost first, and whether it streams its body.
-data Endpoint(method: string, pattern: string, handler: Handler, middleware: Vector[Middleware], streams: bool)
+// was declared, the middleware covering it, outermost first, whether it streams its body, and the
+// host pattern it answers for, lower-cased and without a trailing `.`, `None` for any host.
+data Endpoint(
+    method: string,
+    pattern: string,
+    handler: Handler,
+    middleware: Vector[Middleware],
+    streams: bool,
+    host: Option[string]
+)
 
 impl Endpoint
   // The handler with its middleware applied, the first of them outermost.
@@ -71,9 +80,9 @@ private formatOf(chain: Vector[Wrap]) -> ErrorFormat
 // An endpoint with its chain of middleware as scopes, outermost first.
 private data Placed(endpoint: Endpoint, chain: Vector[Wrap])
 
-// A router at one place in the tree: the segments of its full prefix and the chain covering its
-// subtree, outermost first.
-private data Scope(segs: Vector[Seg], chain: Vector[Wrap])
+// A router at one place in the tree: the segments of its full prefix, the chain covering its
+// subtree, outermost first, and the host pattern its subtree answers for, `None` for any host.
+private data Scope(segs: Vector[Seg], chain: Vector[Wrap], host: Option[string])
 
 private val noWraps: Vector[Wrap] = Vector.empty[Wrap]()
 
@@ -225,7 +234,28 @@ class Router private (
   mount(prefix: string, child: Router) -> Router = Router(
     declared,
     wraps,
-    mounts :+ Mount(prefix, child),
+    mounts :+ Mount(prefix, child, None),
+    order :+ true,
+    format
+  )
+
+  // The router with `child` answering requests for a host `pattern` matches, at this router's own
+  // root as `mount("/", child)` places it, and no others. A pattern is a host name, `api.example.com`,
+  // or a name whose first label is `*`, `*.example.com`, matching a host of exactly one label more
+  // than the rest of the pattern: `a.example.com` but neither `example.com` nor `a.b.example.com`. A
+  // label is letters, digits and `-`, neither first nor last; a pattern is compared ignoring case and
+  // a trailing `.`. A request is answered by the routes of the host pattern its host matches, the
+  // name before any `*` pattern, and by the routes no `host` places only where it matches none, so
+  // one server answers several sites; where none of the routes it is answered by matches its path it
+  // is answered `404` or `405` among them alone. Its host is the one `ServerRequest.host` gives,
+  // compared without its port and a trailing `.`, ignoring case; a request without one matches no
+  // pattern. `child`'s routes, mounts and middleware nest under it as under a mount, and covered by
+  // this router's middleware; it may not set a host of its own anywhere in its subtree, and two
+  // `host`s of one pattern in a tree, however written, are refused by `compile`.
+  host(pattern: string, child: Router) -> Router = Router(
+    declared,
+    wraps,
+    mounts :+ Mount("/", child, Some(pattern)),
     order :+ true,
     format
   )
@@ -234,10 +264,11 @@ class Router private (
   // tree declares them: routes and mounts as written, a mounted router's routes where its `mount` is.
   // Several verbs on one path are listed in the order declared. A route whose method is
   // not a token or whose pattern does not begin with `/`, and every route under a mount whose prefix
-  // is malformed, is left out; `compile` reports them.
+  // is malformed, is left out; `compile` reports them. Each names the host pattern it answers for;
+  // a route under a malformed host pattern or a `host` nested in another is left out too.
   endpoints() -> Vector[Endpoint]
     val found = Buffer[Placed]()
-    collect("", noWraps, found, Buffer[Scope](), Buffer[RouteError]())
+    collect("", None, noWraps, found, Buffer[Scope](), Buffer[RouteError]())
     found.toVector.map(p -> p.endpoint)
 
   // The tree as one dispatch table, or every problem found in it. The table answers a request with
@@ -253,19 +284,21 @@ class Router private (
   //
   // The problems are: a method that is not a token, a pattern that does not begin with `/`, an
   // empty parameter name, a `*name` segment before a pattern's last, one name bound twice in one
-  // full pattern (its mount prefixes included), a malformed mount prefix, a route declared twice,
-  // two routes of one method matching exactly the same paths, and a typed handler that does not fit
-  // its route's pattern (`HandlerProblem` says how). The table answers `404` and `405` itself, each
-  // run through the middleware covering the request as a route's handler is and rendered by the
-  // error format in scope there: a `405` through the middleware and in the format every route
-  // matching the path shares, and a `404` through the middleware and in the format every router
-  // mounted at the most specific prefix the path reaches shares, that prefix found as a route's
-  // pattern is.
+  // full pattern (its mount prefixes included), a malformed mount prefix, a malformed host pattern,
+  // a `host` inside another's subtree, two `host`s of one pattern, a route declared twice, two
+  // routes of one method and one host pattern matching exactly the same paths, and a typed handler
+  // that does not fit its route's pattern (`HandlerProblem` says how). Routes are chosen among those
+  // of the host pattern the request's host matches, as `host` describes. The table answers `404` and
+  // `405` itself, each run through the middleware covering the request as a route's handler is and
+  // rendered by the error format in scope there: a `405` through the middleware and in the format
+  // every route matching the path shares, and a `404` through the middleware and in the format every
+  // router mounted at the most specific prefix the path reaches shares, that prefix found as a
+  // route's pattern is, or the root's where the path reaches none of its host's.
   compile() -> Result[RouteTable, Vector[RouteError]]
     val found = Buffer[Placed]()
     val scopes = Buffer[Scope]()
     val problems = Buffer[RouteError]()
-    collect("", noWraps, found, scopes, problems)
+    collect("", None, noWraps, found, scopes, problems)
     val leaves = Buffer[Leaf]()
     var seen = HashMap.empty[string, Leaf]()
     for p in found
@@ -275,23 +308,38 @@ class Router private (
         Ok(segs) ->
           val format = formatOf(p.chain)
           val handler = scoped(format, covered(p.chain, guarded(format, e.handler)))
-          val leaf = Leaf(e.method, e.pattern, segs, handler, segs.exists(s -> !isLiteral(s)), p.chain, e.streams)
-          val key = e.method + " " + segs.map(shapeOf).mkString("/")
+          val leaf = Leaf(
+            e.method,
+            e.pattern,
+            segs,
+            handler,
+            segs.exists(s -> !isLiteral(s)),
+            p.chain,
+            e.streams,
+            e.host
+          )
+          val key = e.host.getOrElse("") + " " + e.method + " " + segs.map(shapeOf).mkString("/")
           seen.get(key) match
             Some(first) -> problems.addOne(conflict(e.method, first.pattern, e.pattern))
             None ->
               seen = seen.updated(key, leaf)
               leaves.addOne(leaf)
     if !problems.isEmpty then return Err(problems.toVector)
-    val root = formatOf(scopes(0).chain)
-    Ok(RouteTable(built(leaves.toVector, 0), reached(scopes.toVector, 0), found.toVector.map(p -> p.endpoint), root))
+    val all = leaves.toVector
+    val places = scopes.toVector
+    val rootChain = places(0).chain
+    val sites = HashMap.from(places.flatMap(s -> s.host.toVector).distinct.map(h -> (h, siteOf(all, places, Some(h)))))
+    Ok(
+      RouteTable(siteOf(all, places, None), sites, found.toVector.map(p -> p.endpoint), formatOf(rootChain), rootChain)
+    )
 
-  // Adds this router's routes under `prefix` to `found`, covered by `outer` and then its own
-  // middleware, and those of the routers mounted under it; adds this router at `prefix` to `scopes`,
-  // and so each router mounted under it, numbering each by its place there; adds the problems that
-  // leave a route or a mount out to `problems`.
+  // Adds this router's routes under `prefix` to `found`, answering for `host` and covered by `outer`
+  // and then its own middleware, and those of the routers mounted under it; adds this router at
+  // `prefix` to `scopes`, and so each router mounted under it, numbering each by its place there; adds
+  // the problems that leave a route or a mount out to `problems`.
   private collect(
       prefix: string,
+      host: Option[string],
       outer: Vector[Wrap],
       found: Buffer[Placed],
       scopes: Buffer[Scope],
@@ -299,7 +347,7 @@ class Router private (
   )
     val id = scopes.length
     val chain = outer ++ wraps.map(m -> Around(id, m)) ++ format.map(f -> Renders(id, f)).toVector
-    scopes.addOne(Scope(prefixSegs(prefix), chain))
+    scopes.addOne(Scope(prefixSegs(prefix), chain, host))
     val middleware = middlewareOf(chain)
     var nextRoute = 0
     var nextMount = 0
@@ -307,15 +355,26 @@ class Router private (
       if isMount then
         val m = mounts(nextMount)
         nextMount = nextMount + 1
-        prefixProblem(m.prefix) match
-          Some(problem) -> problems.addOne(BadPrefix(if prefix.isEmpty then "/" else prefix, m.prefix, problem))
-          None -> m.router.collect(
-            if m.prefix == "/" then prefix else prefix + m.prefix,
-            chain,
-            found,
-            scopes,
-            problems
-          )
+        val at = if prefix.isEmpty then "/" else prefix
+        m.host match
+          Some(written) ->
+            hostPattern(written) match
+              Err(problem) -> problems.addOne(BadHost(at, written, problem))
+              Ok(pattern) ->
+                if host is Some(enclosing) then problems.addOne(NestedHost(enclosing, written))
+                else if scopes.exists(s -> s.host == Some(pattern)) then problems.addOne(DuplicateHost(pattern))
+                else m.router.collect(prefix, Some(pattern), chain, found, scopes, problems)
+          None ->
+            prefixProblem(m.prefix) match
+              Some(problem) -> problems.addOne(BadPrefix(at, m.prefix, problem))
+              None -> m.router.collect(
+                if m.prefix == "/" then prefix else prefix + m.prefix,
+                host,
+                chain,
+                found,
+                scopes,
+                problems
+              )
       else
         val d = declared(nextRoute)
         nextRoute = nextRoute + 1
@@ -326,7 +385,48 @@ class Router private (
           d.reads.flatMap(reads -> misfit(d.pattern, full, reads)) match
             Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
             None -> ()
-          found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware, d.streams), chain))
+          found.addOne(Placed(Endpoint(d.method, full, d.handler, middleware, d.streams, host), chain))
+
+// The host pattern `written` as compared, lower-cased and without a trailing `.`, or what is wrong
+// with it.
+private hostPattern(written: string) -> Result[string, string]
+  val name = written.toLower
+  val pattern = if name.endsWith(".") then name.dropRight(1) else name
+  if pattern.isEmpty then return Err("it names no host")
+  if pattern == "*" then return Err("`*` alone matches every host, as routes outside any `host` do")
+  if pattern.charCount > 253 then return Err("it is longer than 253 characters")
+  for (label, i) in pattern.split(".").zipWithIndex
+    if label.isEmpty then return Err("it has an empty label")
+    if label != "*" || i > 0
+      if label.exists(c -> c == '*') then return Err("`*` stands only as its first label")
+      if label.charCount > 63 then return Err(s"its label `$label` is longer than 63 characters")
+      if !label.forall(isLabelChar) then return Err(
+        s"its label `$label` holds a character other than a letter, a digit or `-`"
+      )
+      if label.startsWith("-") || label.endsWith("-") then return Err(s"its label `$label` begins or ends with `-`")
+  Ok(pattern)
+
+private isLabelChar(c: char) -> bool = 'a' <= c <= 'z' || '0' <= c <= '9' || c == '-'
+
+// The name a request's host gives, as host patterns are compared: lower-cased, without its port
+// and a trailing `.`; an IPv6 address keeps its brackets.
+private hostName(host: string) -> string
+  val name = host.toLower
+  val bare =
+    if name.startsWith("[") then
+      val close = name.indexOf("]")
+      if close < 0 then name else name.sliceUntil(close + 1)
+    else
+      val colon = name.indexOf(":")
+      if colon < 0 then name else name.sliceUntil(colon)
+  if bare.endsWith(".") then bare.dropRight(1) else bare
+
+// The routes and mount prefixes of one host pattern, or of none.
+private data Site(root: Node, prefixes: Reach)
+
+// The site of `host` among `leaves` and `scopes`: the routes and routers answering for it alone.
+private siteOf(leaves: Vector[Leaf], scopes: Vector[Scope], host: Option[string]) -> Site =
+  Site(built(leaves.filter(l -> l.host == host), 0), reached(scopes.filter(s -> s.host == host), 0))
 
 // The segments of a full mount prefix, none for the root.
 private prefixSegs(prefix: string) -> Vector[Seg] =
@@ -460,6 +560,14 @@ data RouteError
   SamePaths(method: string, first: string, second: string)
   // The typed handler of the route of `method` and `pattern` does not fit the pattern.
   HandlerMismatch(method: string, pattern: string, problem: HandlerProblem)
+  // A router is given a malformed host pattern, `pattern` as written, inside the router reached at
+  // `at`; `problem` says what is wrong, and the routes under it are left out.
+  BadHost(at: string, pattern: string, problem: string)
+  // A `host` of `inner`, as written, stands in the subtree of a `host` of `outer`; the routes under
+  // it are left out.
+  NestedHost(outer: string, inner: string)
+  // Two `host`s give the same pattern, as compared; the routes under the second are left out.
+  DuplicateHost(pattern: string)
 
 impl Error for RouteError
   message -> string = self match
@@ -469,13 +577,16 @@ impl Error for RouteError
     DuplicateRoute(method, pattern) -> s"the route $method `$pattern` is declared more than once"
     SamePaths(method, first, second) -> s"the routes $method `$first` and $method `$second` match the same paths"
     HandlerMismatch(method, pattern, problem) -> s"the route $method `$pattern` does not fit its handler: $problem"
+    BadHost(at, pattern, problem) -> s"the host pattern `$pattern` under `$at` is malformed: $problem"
+    NestedHost(outer, inner) -> s"the host `$inner` stands inside the host `$outer`"
+    DuplicateHost(pattern) -> s"the host `$pattern` is given more than once"
 
 impl Display for RouteError
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
 
 // A compiled route: its method, full pattern and segments, its handler with its middleware applied,
-// whether it binds any parameter, the chain of middleware covering it as scopes, and whether it
-// streams its body.
+// whether it binds any parameter, the chain of middleware covering it as scopes, whether it
+// streams its body, and the host pattern it answers for.
 private data Leaf(
     method: string,
     pattern: string,
@@ -483,7 +594,8 @@ private data Leaf(
     handler: Handler,
     binds: bool,
     chain: Vector[Wrap],
-    streams: bool
+    streams: bool,
+    host: Option[string]
 )
 
 private val noParams: Vector[(string, string)] = Vector.empty[(string, string)]()
@@ -641,20 +753,28 @@ data Dispatch
 // `Handler`, and its `streamsBody` are given to the engine's own `serve` to answer every request by
 // the tree; `endpoints` lists the routes it holds.
 class RouteTable private (
-    private val root: Node,
-    private val prefixes: Reach,
+    private val anyHost: Site,
+    private val sites: HashMap[string, Site],
     val endpoints: Vector[Endpoint],
-    private val rootFormat: ErrorFormat
+    private val rootFormat: ErrorFormat,
+    private val rootChain: Vector[Wrap]
 ): Sendable
-  // How the table answers `request`, by its method and its decoded segments.
-  dispatch(request: ServerRequest) -> Dispatch = dispatch(request.method, request.segments)
+  // How the table answers `request`, by its host, its method and its decoded segments.
+  dispatch(request: ServerRequest) -> Dispatch = dispatch(request.host, request.method, request.segments)
 
-  // How the table answers a request of `method` whose path has the decoded `segments`.
-  dispatch(method: string, segments: Vector[string]) -> Dispatch = chosen(method, segments) match
-    Some(leaf) -> Matched(leaf.pattern, leaf.handler, leaf.bind(segments))
-    None ->
-      val matching = gathered(segments)
-      if matching.isEmpty then NotFound else MethodNotAllowed(allowed(matching))
+  // How the table answers a request without a host, of `method`, whose path has the decoded
+  // `segments`.
+  dispatch(method: string, segments: Vector[string]) -> Dispatch = dispatch(None, method, segments)
+
+  // How the table answers a request for `host`, as `ServerRequest.host` gives one, of `method`,
+  // whose path has the decoded `segments`.
+  dispatch(host: Option[string], method: string, segments: Vector[string]) -> Dispatch
+    val site = siteFor(host)
+    chosen(site, method, segments) match
+      Some(leaf) -> Matched(leaf.pattern, leaf.handler, leaf.bind(segments))
+      None ->
+        val matching = gathered(site, segments)
+        if matching.isEmpty then NotFound else MethodNotAllowed(allowed(matching))
 
   // The response to `request`: the matched route's, given the request with its parameters bound
   // and its `route` the route's full pattern; otherwise `405` with an `Allow` header where routes of
@@ -662,15 +782,17 @@ class RouteTable private (
   // through the middleware shared by the routers mounted at the most specific prefix the path
   // reaches, each given the request as it came and rendered by the error format those share. Every
   // request a middleware or a handler is given carries the format in scope for it, which
-  // `errorResponse` renders by.
+  // `errorResponse` renders by. Only the routes of the host pattern the request's host matches are
+  // considered, as `Router.host` describes.
   handle(request: ServerRequest) -> Response
     val segments = request.segments
-    chosen(request.method, segments) match
+    val site = siteFor(request.host)
+    chosen(site, request.method, segments) match
       Some(leaf) -> return leaf.handler(request.routed(leaf.pattern, leaf.bind(segments)))
       None -> ()
-    val matching = gathered(segments)
+    val matching = gathered(site, segments)
     if matching.isEmpty
-      val chain = reach(prefixes, segments, 0).getOrElse(noWraps)
+      val chain = reach(site.prefixes, segments, 0).getOrElse(rootChain)
       return scoped(formatOf(chain), covered(chain, r -> errorResponse(r, StatusError(404))))(request)
     val chain = shared(matching.map(l -> l.chain))
     val error = StatusError(405).withHeader("Allow", allowed(matching).mkString(", "))
@@ -688,13 +810,19 @@ class RouteTable private (
   // it answers true. It chooses the route as `handle` does, by method and decoded segments, a `HEAD`
   // request taking the `GET` route that answers it, so a request is streamed exactly where the route
   // `handle` gives it to was declared streaming; a request the table answers `404` or `405` is not.
-  streamsBody(request: ServerRequest) -> bool = streamsBody(request.method, request.segments)
+  // The route is chosen among those of the request's host, as `handle` chooses it.
+  streamsBody(request: ServerRequest) -> bool = streamsBody(request.host, request.method, request.segments)
 
-  // Whether the route answering a request of `method` whose path has the decoded `segments` streams
-  // its body.
-  streamsBody(method: string, segments: Vector[string]) -> bool = chosen(method, segments) match
-    Some(leaf) -> leaf.streams
-    None -> false
+  // Whether the route answering a request without a host, of `method`, whose path has the decoded
+  // `segments` streams its body.
+  streamsBody(method: string, segments: Vector[string]) -> bool = streamsBody(None, method, segments)
+
+  // Whether the route answering a request for `host` of `method` whose path has the decoded
+  // `segments` streams its body.
+  streamsBody(host: Option[string], method: string, segments: Vector[string]) -> bool =
+    chosen(siteFor(host), method, segments) match
+      Some(leaf) -> leaf.streams
+      None -> false
 
   // Serves the table at `host` and `port` with the engine's `serve`, each setting as `serve` takes
   // it: the table's `handle` answers every request, its `streamsBody` decides which bodies are
@@ -777,11 +905,29 @@ class RouteTable private (
       metrics = metrics
     )
 
-  private gathered(segments: Vector[string]) -> Vector[Leaf]
+  // The site answering for `host`: the exact pattern it matches, else the `*` pattern, else the
+  // routes outside any `host`.
+  private siteFor(host: Option[string]) -> Site
+    host match
+      Some(given) ->
+        val name = hostName(given)
+        sites.get(name) match
+          Some(site) -> return site
+          None -> ()
+        val dot = name.indexOf(".")
+        if dot > 0
+          sites.get("*" + name.sliceFrom(dot)) match
+            Some(site) -> return site
+            None -> ()
+      None -> ()
+    anyHost
+
+  private gathered(site: Site, segments: Vector[string]) -> Vector[Leaf]
     val into = Buffer[Leaf]()
-    gather(root, segments, 0, into)
+    gather(site.root, segments, 0, into)
     into.toVector
 
-  private chosen(method: string, segments: Vector[string]) -> Option[Leaf] = find(root, segments, 0, method) match
-    Some(leaf) -> Some(leaf)
-    None -> if method == "HEAD" then find(root, segments, 0, "GET") else None
+  private chosen(site: Site, method: string, segments: Vector[string]) -> Option[Leaf] =
+    find(site.root, segments, 0, method) match
+      Some(leaf) -> Some(leaf)
+      None -> if method == "HEAD" then find(site.root, segments, 0, "GET") else None

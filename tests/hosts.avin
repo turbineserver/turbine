@@ -1,0 +1,280 @@
+module tests
+
+// Routing by host: exact and `*` patterns, how a request's host is compared, the routes outside any
+// `host` as the default, `404` and `405` within a host, middleware and error formats, nesting with
+// mounts, `streamsBody` agreeing with dispatch, endpoints, the block form, the test client, and every
+// problem `compile` reports.
+import avin.net.http.{Response, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  BadHost, DuplicateHost, DuplicateRoute, get, host, NestedHost, router, Router, RouteTable, SamePaths, trustedProxies,
+  use
+}
+
+import dev.turbineserver.turbine.testing.TestClient
+
+// The status and body `table` answers `method target` with, sent with the `Host` header `name`.
+hosted(table: RouteTable, name: string, target: string, method: string = "GET") -> string
+  val response = table.handle(ServerRequest(method, target, [("Host", name)]))
+  s"${response.status} ${response.text.trim}"
+
+// A tree answering `/` and `/only-default` outside any host, `/` and `/api-only` for
+// `api.example.com`, and `/` for `*.example.com`.
+val sitesTree: Router = router()
+  .get("/", say("default"))
+  .get("/only-default", say("default only"))
+  .host("api.example.com", router().get("/", say("api")).get("/api-only", say("api only")))
+  .host("*.example.com", router().get("/", say("wild")))
+
+@test("an exact host pattern answers its host alone, and the routes outside any host the rest")
+hostExact()
+  val table = compiled(sitesTree)
+  assertEq(hosted(table, "api.example.com", "/"), "200 api")
+  assertEq(hosted(table, "api.example.com", "/api-only"), "200 api only")
+  assertEq(hosted(table, "example.org", "/"), "200 default")
+  assertEq(hosted(table, "example.org", "/api-only"), "404 Not Found")
+  assertEq(hosted(table, "localhost", "/only-default"), "200 default only")
+
+@test("a host matching a pattern is answered among that pattern's routes alone, `404` past them")
+hostExclusive()
+  val table = compiled(sitesTree)
+  assertEq(hosted(table, "api.example.com", "/only-default"), "404 Not Found")
+  assertEq(hosted(table, "www.example.com", "/only-default"), "404 Not Found")
+  assertEq(hosted(table, "www.example.com", "/api-only"), "404 Not Found")
+
+@test("a `*` pattern matches exactly one label more, never the bare name or two labels")
+hostWildcardDepth()
+  val table = compiled(sitesTree)
+  assertEq(hosted(table, "www.example.com", "/"), "200 wild")
+  assertEq(hosted(table, "a-1.example.com", "/"), "200 wild")
+  assertEq(hosted(table, "example.com", "/"), "200 default")
+  assertEq(hosted(table, "a.b.example.com", "/"), "200 default")
+  assertEq(hosted(table, ".example.com", "/"), "200 default")
+  assertEq(hosted(table, "wwwexample.com", "/"), "200 default")
+
+@test("an exact pattern beats the `*` pattern matching the same host, and deeper `*` patterns stand apart")
+hostExactBeatsWildcard()
+  val table = compiled(
+    router().host("*.example.com", router().get("/", say("wild"))).host(
+      "a.example.com",
+      router().get("/", say("exact"))
+    ).host("*.b.example.com", router().get("/", say("deep")))
+  )
+  assertEq(hosted(table, "a.example.com", "/"), "200 exact")
+  assertEq(hosted(table, "c.example.com", "/"), "200 wild")
+  assertEq(hosted(table, "b.example.com", "/"), "200 wild")
+  assertEq(hosted(table, "x.b.example.com", "/"), "200 deep")
+  assertEq(hosted(table, "x.y.b.example.com", "/"), "404 Not Found")
+
+@test("a request's host is compared without its port and a trailing dot, ignoring case")
+hostRequestNormalized()
+  val table = compiled(sitesTree)
+  for name in ["api.example.com:8080", "API.Example.COM", "api.example.com.", "Api.Example.Com.:443"]
+    assertEq(hosted(table, name, "/"), "200 api")
+  assertEq(hosted(table, "WWW.EXAMPLE.COM:80", "/"), "200 wild")
+  assertEq(hosted(table, "[::1]:8080", "/"), "200 default")
+  assertEq(hosted(table, "[::1]", "/"), "200 default")
+  assertEq(hosted(table, "", "/"), "200 default")
+
+@test("a pattern is compared ignoring case and a trailing dot")
+hostPatternNormalized()
+  val table = compiled(
+    router().host(
+      "API.Example.com.",
+      router().get("/", say("api"))
+    ).host("*.EXAMPLE.org", router().get("/", say("org")))
+  )
+  assertEq(hosted(table, "api.example.com", "/"), "200 api")
+  assertEq(hosted(table, "www.example.org", "/"), "200 org")
+  assertEq(table.endpoints.map(e -> e.host.getOrElse("-")), Vector("api.example.com", "*.example.org"))
+
+@test("a request without a host is answered by the routes outside any host")
+hostMissing()
+  val table = compiled(sitesTree)
+  assertEq(got(table, "/"), "200 default")
+  assertEq(got(table, "/api-only"), "404 Not Found")
+  assertEq(shown(table.dispatch("GET", ["api-only"])), "404")
+  assertEq(shown(table.dispatch(None, "GET", [""])), "/")
+  assertEq(shown(table.dispatch(Some("api.example.com"), "GET", ["api-only"])), "/api-only")
+
+@test("with no route outside any host, a host matching no pattern is answered `404` by the root's format")
+hostNoDefault()
+  val table = compiled(router().errorFormat(fmt("root")).host("api.example.com", router().get("/", say("api"))))
+  assertEq(hosted(table, "api.example.com", "/"), "200 api")
+  assertEq(hosted(table, "other.example.com", "/"), "404 root 404")
+  assertEq(got(table, "/"), "404 root 404")
+
+@test("a host's `405` names only the methods of its own routes")
+hostMethodNotAllowed()
+  val table = compiled(
+    router().post("/x", say("post")).host("api.example.com", router().get("/x", say("get")).delete("/x", say("d")))
+  )
+  assertEq(shown(table.dispatch(Some("api.example.com"), "PUT", ["x"])), "405 DELETE, GET, HEAD")
+  assertEq(shown(table.dispatch(Some("example.com"), "PUT", ["x"])), "405 POST")
+  assertEq(hosted(table, "api.example.com", "/x", "HEAD").split(" ")(0), "200")
+  assertEq(hosted(table, "example.com", "/x", "HEAD"), "405 Method Not Allowed")
+
+@test("a host's middleware and format cover its routes and its `404`s, inside the root's middleware")
+hostScoping()
+  val table = compiled(
+    router().use(tag("root")).get("/", say("default")).host(
+      "api.example.com",
+      router().use(tag("api")).errorFormat(fmt("api")).get("/", say("api"))
+    )
+  )
+  assertEq(hosted(table, "api.example.com", "/"), "200 root(api(api))")
+  assertEq(hosted(table, "api.example.com", "/nothing"), "404 root(api(api 404))")
+  assertEq(hosted(table, "example.com", "/"), "200 root(default)")
+  assertEq(hosted(table, "example.com", "/nothing"), "404 root(Not Found)")
+
+@test("a host's routes nest mounts, and a host stands under a mount, its `404` outside it the root's")
+hostAndMount()
+  val api = router().get("/users/:id", say("user")).mount("/admin", router().use(tag("admin")).get("/", say("panel")))
+  val table = compiled(
+    router().errorFormat(fmt("root")).mount(
+      "/v1",
+      router().use(tag("v1")).host("api.example.com", api).get("/status", say("v1 status"))
+    ).get("/v1/users/:id", say("default user"))
+  )
+  assertEq(hosted(table, "api.example.com", "/v1/users/7"), "200 v1(user id=7)")
+  assertEq(hosted(table, "api.example.com", "/v1/admin"), "200 v1(admin(panel))")
+  assertEq(hosted(table, "api.example.com", "/v1/status"), "404 v1(root 404)")
+  assertEq(hosted(table, "api.example.com", "/elsewhere"), "404 root 404")
+  assertEq(hosted(table, "example.com", "/v1/users/7"), "200 default user id=7")
+  assertEq(hosted(table, "example.com", "/v1/status"), "200 v1(v1 status)")
+  assertEq(
+    table.endpoints.map(e -> s"${e.host.getOrElse("*any*")} ${e.method} ${e.pattern}"),
+    Vector(
+      "api.example.com GET /v1/users/:id",
+      "api.example.com GET /v1/admin",
+      "*any* GET /v1/status",
+      "*any* GET /v1/users/:id"
+    )
+  )
+
+@test("`streamsBody` chooses the route of the request's host, as dispatch does")
+hostStreamsBody()
+  val table = compiled(
+    router().post("/upload", say("buffered")).host(
+      "files.example.com",
+      router().streaming("POST", "/upload", say("streamed"))
+    )
+  )
+  assertEq(table.streamsBody(ServerRequest("POST", "/upload", [("Host", "files.example.com:9000")])), true)
+  assertEq(table.streamsBody(ServerRequest("POST", "/upload", [("Host", "example.com")])), false)
+  assertEq(table.streamsBody(ServerRequest("POST", "/upload")), false)
+  assertEq(table.streamsBody(Some("FILES.example.com"), "POST", ["upload"]), true)
+  assertEq(table.streamsBody("POST", ["upload"]), false)
+
+@test("one route in several hosts is no conflict; within one host it is")
+hostConflicts()
+  val same = router().get("/a", say("a"))
+  _ = compiled(router().get("/a", say("d")).host("x.example.com", same).host("y.example.com", same))
+  assertEq(
+    problems(router().host("x.example.com", router().get("/a", say("a")).get("/a", say("b")))),
+    Vector(DuplicateRoute("GET", "/a"))
+  )
+  assertEq(
+    problems(
+      router().mount("/p", router().host("x.example.com", router().get("/:id", say("a")))).host(
+        "x.example.com",
+        router().get("/p/:name", say("b"))
+      )
+    ),
+    Vector(DuplicateHost("x.example.com"))
+  )
+
+@test("two `host`s of one pattern, as compared, are refused, and the second's routes left out")
+hostDuplicate()
+  val r = router().host("api.example.com", router().get("/a", say("a"))).host(
+    "API.example.com.",
+    router().get("/b", say("b"))
+  )
+  assertEq(problems(r), Vector(DuplicateHost("api.example.com")))
+  assertEq(problems(r).map(p -> p.message), Vector("the host `api.example.com` is given more than once"))
+  assertEq(r.endpoints().map(e -> e.pattern), Vector("/a"))
+
+@test("a `host` inside another's subtree is refused")
+hostNested()
+  val r = router().host(
+    "a.example.com",
+    router().mount("/x", router().host("b.example.com", router().get("/", say("b"))))
+  )
+  assertEq(problems(r), Vector(NestedHost("a.example.com", "b.example.com")))
+  assertEq(problems(r).map(p -> p.message), Vector("the host `b.example.com` stands inside the host `a.example.com`"))
+  assertEq(r.endpoints().length, 0)
+
+@test("a malformed host pattern is refused, naming what is wrong")
+hostMalformed()
+  val cases = [
+    ("", "it names no host"),
+    (".", "it names no host"),
+    ("*", "`*` alone matches every host, as routes outside any `host` do"),
+    ("a.*.com", "`*` stands only as its first label"),
+    ("*a.example.com", "`*` stands only as its first label"),
+    ("**.example.com", "`*` stands only as its first label"),
+    ("a..com", "it has an empty label"),
+    (".a.com", "it has an empty label"),
+    ("a_b.com", "its label `a_b` holds a character other than a letter, a digit or `-`"),
+    ("example.com:8080", "its label `com:8080` holds a character other than a letter, a digit or `-`"),
+    ("-a.com", "its label `-a` begins or ends with `-`"),
+    ("a-.com", "its label `a-` begins or ends with `-`"),
+    (s"${xs(64)}.com", s"its label `${xs(64)}` is longer than 63 characters"),
+    (Vector.fill(26, "abcdefghi").mkString("."), "it is longer than 253 characters")
+  ]
+  for (pattern, problem) in cases
+    val r = router().host(pattern, router().get("/", say("x")))
+    assertEq(problems(r), Vector(BadHost("/", pattern, problem)))
+    assertEq(r.endpoints().length, 0)
+  assertEq(
+    problems(router().mount("/m", router().host("a..b", router()))).map(p -> p.message),
+    Vector("the host pattern `a..b` under `/m` is malformed: it has an empty label")
+  )
+
+@test("the longest well-formed names are accepted")
+hostLongest()
+  _ = compiled(router().host(s"${xs(63)}.example.com", router().get("/", say("x"))))
+  _ = compiled(router().host(Vector.fill(28, "abcdefgh").mkString("."), router().get("/", say("x"))))
+
+// `n` letters `x`.
+xs(n: int) -> string = Vector.fill(n, "x").mkString("")
+
+@test("the host `ServerRequest.host` gives chooses the routes: a forwarded one only where it is read before the table")
+hostForwarded()
+  val table = compiled(sitesTree)
+  val fronted = trustedProxies(["127.0.0.1"])(r -> table.handle(r))
+  val request = ServerRequest(
+    "GET",
+    "/",
+    [("Host", "internal:8080"), ("X-Forwarded-Host", "api.example.com")],
+    remote = Some("127.0.0.1")
+  )
+  assertEq(fronted(request).text.trim, "api")
+  assertEq(table.handle(request).text.trim, "default")
+  val inside = compiled(
+    router().use(trustedProxies(["127.0.0.1"])).host("api.example.com", router().get("/", say("api")))
+  )
+  assertEq(inside.handle(request).text.trim, "Not Found")
+
+@test("the block form places a router declared by a block, or a built one, under a host")
+hostBlock()
+  val built = router().get("/", say("built"))
+  val table = compiled(
+    router
+      get("/", say("default"))
+      host("api.example.com")
+        use(tag("api"))
+        get("/", say("api"))
+      host("*.example.com", built)
+  )
+  assertEq(hosted(table, "api.example.com", "/"), "200 api(api)")
+  assertEq(hosted(table, "www.example.com", "/"), "200 built")
+  assertEq(hosted(table, "example.com", "/"), "200 default")
+
+@test("the test client sends a `Host` header given it, in-process and served")
+hostTestClient()
+  for client in [TestClient(compiled(sitesTree)), TestClient.served(compiled(sitesTree))]
+    assertEq(client.request("GET", "/").header("Host", "api.example.com").send().text.trim, "api")
+    assertEq(client.request("GET", "/").header("Host", "www.example.com:1234").send().text.trim, "wild")
+    assertEq(client.get("/").text.trim, "default")
+    client.close()
