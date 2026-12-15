@@ -26,14 +26,13 @@ shopRoutes(db: Resource[ShopPool], catalogue: Resource[Catalogue]) -> Router = r
   get("/catalogue", () -> catalogue.get().items)
 
 // The pool resource of the README's `main`.
-shopDb() -> Resource[ShopPool] =
-  resource(
-    "db",
-    () -> Ok(ShopPool("postgres://localhost/shop")),
-    pool ->
-      pool.close()
-      Ok(())
-  )
+shopDb() -> Resource[ShopPool] = resource(
+  "db",
+  () -> Ok(ShopPool("postgres://localhost/shop")),
+  pool ->
+    pool.close()
+    Ok(())
+)
 
 // The README's `main`, compiled and not run, since it serves on port 8080 until a signal.
 readmeResourcesMain()

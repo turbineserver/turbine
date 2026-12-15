@@ -423,11 +423,7 @@ formatReadsRequest()
   )
   assertEq(line(client.get("/api/value/7")), "409 GET /api/value/7 - - | /api/value/:id 1 acme")
 
-// TODO: un-ignore when avin's server answers a request whose error page traps while rendering a trap's 500
-@test(
-    "a format that traps is answered by the plain 500",
-    ignore: "avin 0.0.55 leaves the connection open and unanswered where an error page traps"
-)
+@test("a format that traps is answered by the plain 500")
 formatTraps()
   val broken: ErrorFormat = (_, _) -> fail("the format is broken")
   val client = TestClient.served(
