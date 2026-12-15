@@ -6,7 +6,7 @@ module tests
 // refused by `compile`; `*name` parameters, route data types, query types and body inputs.
 
 import avin.net.http
-import avin.net.http.{Handler, Response, ServerRequest}
+import avin.net.http.{FromParam, Handler, Response, ServerRequest}
 import avin.uuid.Uuid
 
 import dev.turbineserver.turbine.{
@@ -334,6 +334,41 @@ queryInput()
   assertEq(got(table, "/list?page=two"), "400 the query parameter `page` is `two`, which is not an int")
   assertEq(got(table, "/search?term=cat"), "200 cat 10")
   assertEq(got(table, "/search?limit=3"), "400 the query parameter `term` is missing")
+
+data OptionalSearch(term: Option[string], limit: Option[int], page: Option[int] = Some(1)) derives Query
+
+// A parameter type of the program's own with a value for its absence.
+data Order(descending: bool)
+
+impl Missable for Order
+  static whenMissing() -> Option[Order] = Some(Order(false))
+
+impl FromParam for Order
+  static parse(text: string) -> Option[Order] = text match
+    "asc" -> Some(Order(false))
+    "desc" -> Some(Order(true))
+    _ -> None
+  static kind() -> string = "an order"
+
+data Ordered(order: Order) derives Query
+
+@test(
+  "an `Option` in a query type is `None` where the query leaves it out, its default where it has one, 400 where it is bad"
+)
+optionalQueryInput()
+  val table = compiled(router().get("/", (s: OptionalSearch) -> s"${s.term} ${s.limit} ${s.page}"))
+  assertEq(got(table, "/"), "200 None None Some(1)")
+  assertEq(got(table, "/?term=cat&limit=3&page=2"), "200 Some(cat) Some(3) Some(2)")
+  assertEq(got(table, "/?term="), "200 Some() None Some(1)")
+  assertEq(got(table, "/?limit=few"), "400 the query parameter `limit` is `few`, which is not an int")
+  assertEq(got(table, "/?limit="), "400 the query parameter `limit` is ``, which is not an int")
+
+@test("a query field whose type has a value for its absence takes it")
+missableQueryInput()
+  val table = compiled(router().get("/", (o: Ordered) -> s"${o.order.descending}"))
+  assertEq(got(table, "/"), "200 false")
+  assertEq(got(table, "/?order=desc"), "200 true")
+  assertEq(got(table, "/?order=up"), "400 the query parameter `order` is `up`, which is not an order")
 
 @test("a body input is read from the body, beside path inputs, and answers its own refusal")
 bodyInput()

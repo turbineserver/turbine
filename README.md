@@ -97,7 +97,8 @@ Other inputs take no position:
   `get("/x", (r: ServerRequest) -> "x")`.
 - `PathRest` reads a last `*name` parameter: `get("/files/*rest", (rest: PathRest) -> rest.text)`.
 - A type that `derives Query` reads its fields from the query string by name, a field the query does
-  not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`.
+  not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`. An `Option`
+  field without a default is `None` where the query leaves it out.
 - A body input reads the body. Core has no body codec of its own: an add-on supplies one by
   implementing `Input` with the source `FromBody`, decoding `r.body` or answering the `StatusError`
   a client gets where it cannot (`400`, `415`), which the router's error format renders.

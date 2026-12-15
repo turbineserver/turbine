@@ -153,8 +153,8 @@ impl Input for PathRest
   static valueType() -> Option[FieldType] = plainType("PathRest", "dev.turbineserver.turbine")
 
 // A type read from the query string: one field per query parameter of the field's name, each read
-// as its type's `FromParam` says. A field the query does not give takes its default, and is a `400`
-// without one; a value that does not read as its field's type is a `400` naming it.
+// as its type's `FromParam` says. A field the query does not give takes its default; without one it is
+// `None` where it is an `Option`, or what its type's `whenMissing` says, and otherwise a `400`. A value that does not read as its field's type is a `400` naming it.
 trait Query: Input
 
 derive Query for T
@@ -162,7 +162,7 @@ derive Query for T
   static read(r: ServerRequest, param: string) -> Result[T, StatusError] =
     T.build(QueryReader(r.queryParams, 0)).mapErr(e -> StatusError.from(e))
   static parameters() -> Vector[Parameter] =
-    T.shape().variants(0).fields.map(f -> Parameter(f.name, InQuery, Vector(f.fieldType), !f.hasDefault))
+    T.walkShape(QueryDescriber(Vector())).parameters
 
 // Supplies a `Query` type's fields from a query's parameters, in the order the fields are declared;
 // `Query`'s template builds with it.
@@ -184,7 +184,9 @@ class QueryReader(private val given: Vector[(string, string)], private var at: i
       Some(v) -> Ok(v)
       None -> Err(Invalid("query parameter", f.name, text, F.kind()))
 
-  missing[F: FromParam](f: FieldShape) -> Result[F, ParamError] = Err(Missing("query parameter", f.name))
+  missing[F: FromParam](f: FieldShape) -> Result[F, ParamError] = F.whenMissing() match
+    Some(v) -> Ok(v)
+    None -> Err(Missing("query parameter", f.name))
 
 // Marks a `RouteData` field read from the route parameter of the field's name.
 object Bound: Annotation

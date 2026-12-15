@@ -12,6 +12,8 @@ module dev.turbineserver.turbine
 // `Reply` that say something, and is worked out when it is asked for, never while serving. An input or
 // a reply that says nothing of itself, as a `ServerRequest` or a `Response` does, is passed over.
 
+import avin.net.http.FromParam
+
 // The text an author attaches to a route: a line saying what it does, a longer description, the
 // groups it belongs to and a name a program may know it by, each empty where not given. Turbine
 // gives them back as written and checks none of them. A verb's `about` takes one, or the summary alone:
@@ -172,3 +174,14 @@ class FieldDescriber(val parameters: Vector[Parameter], val contents: Vector[Con
       val read = Parameter(f.name, placeOf(F.source()), Vector(F.valueType().getOrElse(f.fieldType)), true)
       FieldDescriber(parameters :+ read, contents)
     else self
+
+// The query parameters a `Query` type's fields are, gathered field by field: one is required where it
+// has neither a default nor a value for its absence, and an `Option` is listed as the type it holds.
+// `Query`'s template walks with it.
+class QueryDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
+  override variant(v: VariantShape) -> QueryDescriber = self
+
+  field[F: FromParam](f: FieldShape) -> QueryDescriber
+    val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
+    val required = !f.hasDefault && F.whenMissing().isEmpty
+    QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required))

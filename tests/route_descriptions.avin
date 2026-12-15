@@ -162,6 +162,21 @@ describedQueryTwice()
   val optional = router().get("/", (a: DescribedLimit, b: DescribedLimit) -> "x")
   assertEq(allParameters(optional), Vector("query limit?: int"))
 
+data DescribedOptional(limit: Option[int], sort: Option[string] = Some("name")) derives Query
+
+data DescribedRequired(limit: int) derives Query
+
+@test("an `Option` query parameter is not required, and is listed as the type it holds")
+describedOptionalQuery()
+  assertEq(
+    allParameters(router().get("/", (o: DescribedOptional) -> "x")),
+    Vector("query limit?: int, query sort?: string")
+  )
+  assertEq(
+    allParameters(router().get("/", (o: DescribedOptional, r: DescribedRequired) -> "x")),
+    Vector("query limit: int, query sort?: string")
+  )
+
 data DescribedShadow(@Bound limit: string, query: DescribedLimit) derives RouteData
 
 @test("a path parameter and a query parameter of one name are two")
