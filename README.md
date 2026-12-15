@@ -455,6 +455,88 @@ it would answer a request without running a handler, and `endpoints` lists every
 code declares routes and mounts, with its full
 pattern, its middleware and whether it streams its body.
 
+### Describing routes
+
+A router can say what its routes are, for a program that writes their documentation or makes a client
+of them. Every verb, in both forms, takes a text for the route as `about`: a summary alone, or an
+`About` with a longer `description`, `tags` and a `name` too. Turbine gives the text back as written.
+
+```avin
+import dev.turbineserver.turbine.{About, get, Query, router}
+
+data Paging(page: int = 1, size: int = 20, sort: string) derives Query
+
+val people = router
+  get("/people", (p: Paging) -> s"page ${p.page}", about = "Everyone, a page at a time")
+  get("/people/:id", (id: long) -> s"person $id", about = About("One person", tags = ["people"], name = "findPerson"))
+```
+
+`endpoints()`, on a router or its table, lists the routes with their texts and with what the types of
+their handlers say:
+
+```avin
+import dev.turbineserver.turbine.{Endpoint, Parameter}
+
+described(p: Parameter) -> string =
+  s"${p.name}: ${p.types.map(t -> t.text()).mkString(" & ")}${if p.required then "" else ", optional"}"
+
+line(e: Endpoint) -> string
+  val summary = e.about.map(a -> a.summary).getOrElse("")
+  s"${e.method} ${e.pattern} (${e.parameters.map(described).mkString("; ")}) $summary"
+
+// GET /people (page: int, optional; size: int, optional; sort: string) Everyone, a page at a time
+// GET /people/:id (id: long) One person
+people.endpoints().map(line)
+```
+
+- `parameters` are the route's parameters, each listed once: those its full pattern binds, its mount
+  prefixes included, then those its handler reads from the query. Each has its `name`, its `place`
+  (`InPath`, `InRest` for a `*name` parameter, `InQuery`), the `types` it is read as, and whether it is
+  `required`, as a query parameter without a default is. `types` holds one type unless a handler reads
+  the parameter several times as different ones, and none where nothing reads it.
+- `signature` is `None` for a raw `Handler`, which says nothing more. A typed handler's has the `body` it
+  reads, whole or `streamed`, and the `answers` its result's type tells of: a `string`'s `200`, a `unit`'s
+  `204`, the `404` of an `Option`.
+
+**Body types that describe themselves.** A type implementing `Input` or `Reply` describes its body by
+answering a `Content`: the content type, and any values the type has to say of itself. Turbine carries
+the values without knowing them, so a body type and the program reading the endpoints need only agree
+on a type, here `Columns`:
+
+```avin
+import avin.net.http.{Response, ServerRequest}
+import dev.turbineserver.turbine.{Answer, Content, FromBody, Input, post, Reply, router, Source, StatusError}
+
+data Columns(names: Vector[string])
+
+data Score(player: string, points: int)
+
+val scoreContent = Content("text/csv").withValue(Columns(["player", "points"]))
+
+impl Input for Score
+  static source() -> Source = FromBody
+  static read(r: ServerRequest, param: string) -> Result[Score, StatusError] = r.text.split(",") match
+    [player, points] if points.toIntOption().isDefined -> Ok(Score(player, points.toIntOption().get))
+    _ -> Err(StatusError(400, "expected a player and a whole number of points"))
+  static contents() -> Vector[Content] = [scoreContent]
+
+impl Reply for Score
+  toReply() -> Result[Response, StatusError] = Ok(Response.bytes(200, s"$player,$points".utf8, "text/csv"))
+  static answers() -> Vector[Answer] = [Answer(Some(200), Some(scoreContent))]
+
+val scores = router
+  post("/scores", (s: Score) -> Score(s.player, s.points + 1))
+
+val signature = scores.endpoints()(0).signature.get
+signature.body.get.contents(0).value[Columns]()         // Some(Columns([player, points]))
+signature.answers(0).content.get.value[Columns]()       // Some(Columns([player, points]))
+```
+
+A path input of a program's own says the type its text is read as with `valueType`, and an input that
+reads parameters by name lists them with `parameters`. All four members have defaults, so a type that
+gives none is served all the same and says nothing of itself. They are asked only when an endpoint is
+read, never while a request is served.
+
 ## Lifecycle
 
 A `Lifecycle` runs a server between the services it needs: a database pool, a background worker,

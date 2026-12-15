@@ -1,0 +1,62 @@
+module tests
+
+// The README's examples of describing routes: the people router with its texts, the line made of each
+// endpoint, and the score body that says its columns.
+import avin.net.http.{Response, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  About, Answer, Content, Endpoint, FromBody, get, Input, Parameter, post, Query, Reply, router, Source, StatusError
+}
+
+data Paging(page: int = 1, size: int = 20, sort: string) derives Query
+
+val readmePeople = router
+  get("/people", (p: Paging) -> s"page ${p.page}", about = "Everyone, a page at a time")
+  get("/people/:id", (id: long) -> s"person $id", about = About("One person", tags = ["people"], name = "findPerson"))
+
+private described(p: Parameter) -> string =
+  s"${p.name}: ${p.types.map(t -> t.text()).mkString(" & ")}${if p.required then "" else ", optional"}"
+
+private line(e: Endpoint) -> string
+  val summary = e.about.map(a -> a.summary).getOrElse("")
+  s"${e.method} ${e.pattern} (${e.parameters.map(described).mkString("; ")}) $summary"
+
+@test("the README's listing says each route's parameters and summary")
+readmeListing()
+  assertEq(
+    readmePeople.endpoints().map(line),
+    Vector(
+      "GET /people (page: int, optional; size: int, optional; sort: string) Everyone, a page at a time",
+      "GET /people/:id (id: long) One person"
+    )
+  )
+  assertEq(got(compiled(readmePeople), "/people/3"), "200 person 3")
+
+data Columns(names: Vector[string])
+
+data Score(player: string, points: int)
+
+val scoreContent = Content("text/csv").withValue(Columns(["player", "points"]))
+
+impl Input for Score
+  static source() -> Source = FromBody
+  static read(r: ServerRequest, param: string) -> Result[Score, StatusError] = r.text.split(",") match
+    [player, points] if points.toIntOption().isDefined -> Ok(Score(player, points.toIntOption().get))
+    _ -> Err(StatusError(400, "expected a player and a whole number of points"))
+  static contents() -> Vector[Content] = [scoreContent]
+
+impl Reply for Score
+  toReply() -> Result[Response, StatusError] = Ok(Response.bytes(200, s"$player,$points".utf8, "text/csv"))
+  static answers() -> Vector[Answer] = [Answer(Some(200), Some(scoreContent))]
+
+val readmeScores = router
+  post("/scores", (s: Score) -> Score(s.player, s.points + 1))
+
+@test("the README's score says its columns as a body and as a reply, and is served")
+readmeSelfDescribing()
+  val signature = readmeScores.endpoints()(0).signature.get
+  assertEq(signature.body.get.contents(0).value[Columns](), Some(Columns(["player", "points"])))
+  assertEq(signature.answers(0).content.get.value[Columns](), Some(Columns(["player", "points"])))
+  val table = compiled(readmeScores)
+  assertEq(sent(table, "POST", "/scores", "text/csv", "ann,3"), "200 ann,4")
+  assertEq(sent(table, "POST", "/scores", "text/csv", "ann"), "400 expected a player and a whole number of points")

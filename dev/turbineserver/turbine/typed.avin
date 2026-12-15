@@ -53,12 +53,30 @@ data Source
 // the error format in scope renders; or
 // one whose `source` is `FromStream` and whose `read` reads `r.bodyReader`, its route then streaming
 // its body.
+//
+// The last three say what the input reads to a reader of `Router.endpoints()`, and change nothing
+// about how a request is served. An input that gives none of them is read all the same, and says
+// nothing of itself.
+//
+// - `valueType` is the type an input read from the path reads its text as. A type of the program's own
+//   that is written in a path as a `long` is may answer `long.valueType()`.
+// - `parameters` are the parameters it reads by name, from the query or, as a `RouteData` type does,
+//   from the path.
+// - `contents` are what the body may be, for an input that reads it: one `Content` for each content
+//   type it reads, carrying whatever the type can say of itself.
 trait Input
   static source() -> Source
   static read(r: ServerRequest, param: string) -> Result[Self, StatusError]
   static named() -> Vector[(string, Source)] = Vector.empty[(string, Source)]()
   static problems() -> Vector[HandlerProblem] = Vector.empty[HandlerProblem]()
   static bodies() -> Vector[Source] = Vector.empty[Source]()
+  static valueType() -> Option[FieldType] = None
+  static parameters() -> Vector[Parameter] = Vector.empty[Parameter]()
+  static contents() -> Vector[Content] = Vector.empty[Content]()
+
+// The type `name` of the module `moduleName`, as a field declared with it has it.
+private plainType(name: string, moduleName: string = "") -> Option[FieldType] =
+  Some(FieldType(name, moduleName, Vector.empty[FieldType](), false))
 
 // The source itself where it reads the body, none otherwise.
 private bodyOf(
@@ -76,26 +94,32 @@ private pathValue[T: FromParam](r: ServerRequest, name: string) -> Result[T, Sta
 impl Input for string
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[string, StatusError] = pathValue[string](r, param)
+  static valueType() -> Option[FieldType] = plainType("string")
 
 impl Input for int
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[int, StatusError] = pathValue[int](r, param)
+  static valueType() -> Option[FieldType] = plainType("int")
 
 impl Input for long
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[long, StatusError] = pathValue[long](r, param)
+  static valueType() -> Option[FieldType] = plainType("long")
 
 impl Input for real
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[real, StatusError] = pathValue[real](r, param)
+  static valueType() -> Option[FieldType] = plainType("real")
 
 impl Input for bool
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[bool, StatusError] = pathValue[bool](r, param)
+  static valueType() -> Option[FieldType] = plainType("bool")
 
 impl Input for Uuid
   static source() -> Source = FromSegment
   static read(r: ServerRequest, param: string) -> Result[Uuid, StatusError] = pathValue[Uuid](r, param)
+  static valueType() -> Option[FieldType] = plainType("Uuid", "avin.uuid")
 
 // The whole request, as a raw handler has it.
 impl Input for ServerRequest
@@ -126,6 +150,7 @@ impl Input for PathRest
   static source() -> Source = FromRest
   static read(r: ServerRequest, param: string) -> Result[PathRest, StatusError] =
     pathValue[string](r, param).map(t -> PathRest(t))
+  static valueType() -> Option[FieldType] = plainType("PathRest", "dev.turbineserver.turbine")
 
 // A type read from the query string: one field per query parameter of the field's name, each read
 // as its type's `FromParam` says. A field the query does not give takes its default, and is a `400`
@@ -136,6 +161,8 @@ derive Query for T
   static source() -> Source = FromRequest
   static read(r: ServerRequest, param: string) -> Result[T, StatusError] =
     T.build(QueryReader(r.queryParams, 0)).mapErr(e -> StatusError.from(e))
+  static parameters() -> Vector[Parameter] =
+    T.shape().variants(0).fields.map(f -> Parameter(f.name, InQuery, Vector(f.fieldType), !f.hasDefault))
 
 // Supplies a `Query` type's fields from a query's parameters, in the order the fields are declared;
 // `Query`'s template builds with it.
@@ -177,6 +204,8 @@ derive RouteData for T
   static problems() -> Vector[HandlerProblem] =
     T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).problems
   static bodies() -> Vector[Source] = T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).bodies
+  static parameters() -> Vector[Parameter] = T.walkShape(FieldDescriber(Vector(), Vector())).parameters
+  static contents() -> Vector[Content] = T.walkShape(FieldDescriber(Vector(), Vector())).contents
 
 // Supplies a `RouteData` type's fields from a request, each read as its type's `Input` says;
 // `RouteData`'s template builds with it.
@@ -213,9 +242,12 @@ class FieldCheck(
     else FieldCheck(owner, named ++ F.named(), problems ++ F.problems(), bodies ++ bodyOf(F.source()) ++ F.bodies())
 
 // A value a typed handler may answer: the response it is, or the error it is, which the error format
-// in scope for the request renders.
+// in scope for the request renders. `answers` says which answers the type gives to a reader of
+// `Router.endpoints()`, as far as the type alone decides them; a type that gives none is answered all
+// the same, and says nothing of itself.
 trait Reply
   toReply() -> Result[Response, StatusError]
+  static answers() -> Vector[Answer] = Vector.empty[Answer]()
 
 // The response itself, sent as it is.
 impl Reply for Response
@@ -224,11 +256,13 @@ impl Reply for Response
 // `200` with the text as a plain-text body.
 impl Reply for string
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, self))
+  static answers() -> Vector[Answer] = Vector(Answer(Some(200), Some(Content("text/plain; charset=utf-8"))))
 
 // `204` with no body.
 impl Reply for unit
   toReply() -> Result[Response, StatusError] =
     Ok(Response(204, "No Content", Vector.empty[(string, string)](), Array.empty[byte]()))
+  static answers() -> Vector[Answer] = Vector(Answer(Some(204), None))
 
 // The error, rendered by the format in scope.
 impl Reply for StatusError
@@ -239,6 +273,7 @@ impl[T: Reply] Reply for Option[T]
   toReply() -> Result[Response, StatusError] = self match
     Some(v) -> v.toReply()
     None -> Err(StatusError(404))
+  static answers() -> Vector[Answer] = T.answers() :+ Answer(Some(404), None)
 
 // Either side's own reply: a `StatusError` rendered by the format in scope, and any other error as
 // its own reply says.
@@ -246,6 +281,7 @@ impl[T: Reply, E: Reply] Reply for Result[T, E]
   toReply() -> Result[Response, StatusError] = self match
     Ok(v) -> v.toReply()
     Err(e) -> e.toReply()
+  static answers() -> Vector[Answer] = T.answers() ++ E.answers()
 
 // Why a typed handler does not fit its route, a problem `compile` reports as `HandlerMismatch`.
 data HandlerProblem
@@ -306,8 +342,8 @@ impl Reads
   plus(other: Reads) -> Reads =
     Reads(sources ++ other.sources, named ++ other.named, problems ++ other.problems, bodies ++ other.bodies)
 
-// A typed function made into a handler for one pattern, with what it reads.
-private data Typed(handler: Handler, reads: Reads)
+// A typed function made into a handler for one pattern, with what it reads and what its types say of it.
+private data Typed(handler: Handler, reads: Reads, signature: Signature)
 
 private isPositional(s: Source) -> bool = s == FromSegment || s == FromRest
 
@@ -344,18 +380,24 @@ private typed[O: Reply](pattern: string, @sendable h: () -> O) -> Typed =
       Vector.empty[(string, Source)](),
       Vector.empty[HandlerProblem](),
       Vector.empty[Source]()
-    )
+    ),
+    Signature(() -> toldOut[O]())
   )
 
 private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typed
   val at = slots(pattern, Vector(A.source()))
-  Typed(r -> answered(r, A.read(r, at(0)).flatMap(a -> h(a).toReply())), reads1[A]())
+  Typed(
+    r -> answered(r, A.read(r, at(0)).flatMap(a -> h(a).toReply())),
+    reads1[A](),
+    Signature(() -> toldIn[A](at(0)).plus(toldOut[O]()))
+  )
 
 private typed[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Typed
   val at = slots(pattern, Vector(A.source(), B.source()))
   Typed(
     r -> answered(r, A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> h(a, b).toReply()))),
-    reads1[A]().plus(reads1[B]())
+    reads1[A]().plus(reads1[B]()),
+    Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldOut[O]()))
   )
 
 private typed[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable h: (A, B, C) -> O) -> Typed
@@ -366,7 +408,8 @@ private typed[A: Input, B: Input, C: Input, O: Reply](pattern: string, @sendable
         r,
         A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> C.read(r, at(2)).flatMap(c -> h(a, b, c).toReply())))
       ),
-    reads1[A]().plus(reads1[B]()).plus(reads1[C]())
+    reads1[A]().plus(reads1[B]()).plus(reads1[C]()),
+    Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldIn[C](at(2))).plus(toldOut[O]()))
   )
 
 // The first thing keeping a handler that reads `reads` from fitting a route whose own pattern is

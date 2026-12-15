@@ -56,26 +56,37 @@ class StatusError private (
   // a subtype's. Two values of one type are given as two types of the program's own. The error this is
   // called on is unchanged.
   withValue[T: Sendable](value: T) -> StatusError =
-    StatusError(status, detail, headers, values.filter(v -> v is not _: CarriedAs[T]) :+ CarriedAs(value))
+    StatusError(status, detail, headers, carrying(values, value))
 
   // The value the error carries as its `T`, given by `withValue`; `None` where it carries none.
-  value[T: Sendable]() -> Option[T]
-    for v in values
-      v match
-        c: CarriedAs[T] -> return Some(c.value)
-        _ -> ()
-    None
+  value[T: Sendable]() -> Option[T] = carried[T](values)
 
-// A value an error carries, found again by the exact type `T` it was given as.
+// A value an error or a `Content` carries, found again by the exact type `T` it was given as.
 private trait Carried: Sendable
 
 private class CarriedAs[T: Sendable](val value: T): Carried derives Eq, Hash
 
+// `values` with `value` carried as its `T`, in place of the one of that `T` among them.
+private carrying[T: Sendable](values: Vector[Carried], value: T) -> Vector[Carried] =
+  values.filter(v -> v is not _: CarriedAs[T]) :+ CarriedAs(value)
+
+// The value among `values` carried as its `T`.
+private carried[T: Sendable](values: Vector[Carried]) -> Option[T]
+  for v in values
+    v match
+      c: CarriedAs[T] -> return Some(c.value)
+      _ -> ()
+  None
+
+// Whether `a` and `b` carry equal values, whatever order they were given in.
+private sameCarried(
+    a: Vector[Carried],
+    b: Vector[Carried]
+) -> bool = a.length == b.length && a.forall(v -> b.contains(v))
+
 impl Eq for StatusError
   equals(other: StatusError) -> bool =
-    (status, detail, headers) == (other.status, other.detail, other.headers)
-      && values.length == other.values.length
-      && values.forall(v -> other.values.contains(v))
+    (status, detail, headers) == (other.status, other.detail, other.headers) && sameCarried(values, other.values)
 
 // The values take no part, so a value's own hash is never asked for; equal errors still agree.
 impl Hash for StatusError

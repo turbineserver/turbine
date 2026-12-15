@@ -1,0 +1,174 @@
+module dev.turbineserver.turbine
+
+// What a router says of its routes, for a program that writes their documentation, makes a client of
+// them or lists them. Each of `Router.endpoints()` gives the text its author attached, `about`; the
+// parameters its full pattern binds and its handler reads from the query, `parameters`; and for a
+// typed handler the body it reads and the answers it gives, `signature`:
+//
+//   for e in app.endpoints()
+//     println(s"${e.method} ${e.pattern} ${e.parameters.map(p -> p.name).mkString(", ")}")
+//
+// All of it comes from the types a handler is declared with, through the static members of `Input` and
+// `Reply` that say something, and is worked out when it is asked for, never while serving. An input or
+// a reply that says nothing of itself, as a `ServerRequest` or a `Response` does, is passed over.
+
+// The text an author attaches to a route: a line saying what it does, a longer description, the
+// groups it belongs to and a name a program may know it by, each empty where not given. Turbine
+// gives them back as written and checks none of them. A verb's `about` takes one, or the summary alone:
+//
+//   get("/users/:id", findUser, about = "One user")
+//   post("/users", addUser, about = About("Add a user", tags = ["users"], name = "addUser"))
+data About(
+    summary: string = "",
+    description: string = "",
+    tags: Vector[string] = Vector.empty[string](),
+    name: string = ""
+)
+
+// The text a verb was given, `None` where it was given none.
+private attached(about: string | About) -> Option[About] = about match
+  summary: string -> if summary.isEmpty then None else Some(About(summary))
+  a: About -> Some(a)
+
+// Where a parameter is read from.
+data Place
+  // A `:name` segment of the path.
+  InPath
+  // The rest of the path, which a last `*name` segment matches.
+  InRest
+  // The query string.
+  InQuery
+
+// A parameter of a route: its name, where it is read from, the types it is read as, and whether a
+// request must give it, as it must a path parameter and a query parameter without a default. `types`
+// holds each type once, in the order the handler reads them: one for a parameter read once, several
+// for one read as different types, whose text must read as every one of them, and none for a parameter
+// nothing reads or whose input does not say its type.
+data Parameter(name: string, place: Place, types: Vector[FieldType], required: bool)
+
+// Where an input of the source `s`, which reads the path, reads it.
+private placeOf(s: Source) -> Place = if s == FromRest then InRest else InPath
+
+// `readings` with those of one parameter made one, where the first of them stands: of every type they
+// read it as, and required where one of them requires it.
+private merged(readings: Vector[Parameter]) -> Vector[Parameter]
+  val out = Buffer[Parameter]()
+  for r in readings
+    if !out.exists(p -> p.place == r.place && p.name == r.name)
+      val same = readings.filter(p -> p.place == r.place && p.name == r.name)
+      out.addOne(Parameter(r.name, r.place, same.flatMap(p -> p.types).distinct, same.exists(p -> p.required)))
+  out.toVector
+
+// What a body is: its content type, or a range of them such as `*/*`, and the values `withValue` gave
+// it, one of each type, for a reader that knows their types to take with `value`. They are how a body
+// type describes itself in a vocabulary turbine does not know: the package that supplies the body type
+// and the program that reads the description share a type, such as a schema, and turbine hands its
+// value from one to the other.
+//
+//   Content("application/json").withValue(schemaOf[T]())
+object Content
+  apply(contentType: string) -> Content = Content(contentType, Vector.empty[Carried]())
+
+class Content private (val contentType: string, private val values: Vector[Carried]): Sendable
+  // The content carrying `value` as its `T`. The type is the key, compared exactly, as
+  // `StatusError.withValue` compares it: a value given as a `T` replaces the one of that `T`. The
+  // content this is called on is unchanged.
+  withValue[T: Sendable](value: T) -> Content = Content(contentType, carrying(values, value))
+
+  // The value the content carries as its `T`, given by `withValue`; `None` where it carries none.
+  value[T: Sendable]() -> Option[T] = carried[T](values)
+
+// Two contents are equal where their content types and their values are, whatever order the values
+// were given in.
+impl Eq for Content
+  equals(other: Content) -> bool = contentType == other.contentType && sameCarried(values, other.values)
+
+impl Hash for Content
+  hash() -> long = contentType.hash()
+
+// The call that makes the content, without its values: `Content("text/csv")`.
+impl Debug for Content
+  debug(out: Writer, spec: FormatSpec) = out.writeField(f"Content($contentType%?)", spec)
+
+// One way a handler answers: the status, `None` where the type does not decide it, and what the body
+// is, `None` where the answer has no body or the type does not say.
+data Answer(status: Option[int], content: Option[Content])
+
+// The body a handler reads: as it arrives where `streamed`, whole otherwise, and what its inputs say
+// it may be, each once; empty where they do not say.
+data RequestBody(streamed: bool, contents: Vector[Content])
+
+// What a typed handler's types say it reads and answers.
+private data Told(
+    parameters: Vector[Parameter],
+    bodies: Vector[Source],
+    contents: Vector[Content],
+    answers: Vector[Answer]
+)
+
+impl Told
+  // These followed by `other`'s.
+  plus(other: Told) -> Told = Told(
+    parameters ++ other.parameters,
+    bodies ++ other.bodies,
+    contents ++ other.contents,
+    answers ++ other.answers
+  )
+
+// What the input `A` says of itself, read from the route parameter `at` where it is read by position.
+private toldIn[A: Input](at: string) -> Told
+  val here =
+    if isPositional(A.source()) then Vector(Parameter(at, placeOf(A.source()), A.valueType().toVector, true))
+    else Vector.empty[Parameter]()
+  Told(here ++ A.parameters(), bodyOf(A.source()) ++ A.bodies(), A.contents(), Vector.empty[Answer]())
+
+// What the reply `O` says of itself.
+private toldOut[O: Reply]() -> Told = Told(
+  Vector.empty[Parameter](),
+  Vector.empty[Source](),
+  Vector.empty[Content](),
+  O.answers()
+)
+
+// What a typed handler reads and answers, as the types it is declared with say. Each member asks those
+// types when it is called, so a program that never asks pays nothing for a description.
+class Signature private (private val told: @sendable () -> Told): Sendable
+  // The parameters the handler reads, each once, in the order it first reads them. A route parameter
+  // it does not read is not among them; `Endpoint.parameters` has every one.
+  parameters -> Vector[Parameter] = merged(told().parameters)
+
+  // The body the handler reads, `None` where no input of it reads the body. A `ServerRequest` input
+  // does not say whether the handler reads the request's body.
+  body -> Option[RequestBody]
+    val t = told()
+    if t.bodies.isEmpty then None else Some(RequestBody(t.bodies.contains(FromStream), t.contents.distinct))
+
+  // The answers the result's type tells of, each once; empty where it tells of none. The errors
+  // turbine answers itself, such as the `400` for a parameter that does not read, are not among them.
+  answers -> Vector[Answer] = told().answers.distinct
+
+impl Endpoint
+  // The route's parameters, each once: every one its full pattern binds, those of the prefixes it is
+  // mounted under included, in the pattern's order, and then those a typed handler reads from the
+  // query. A raw handler's have no types.
+  parameters -> Vector[Parameter]
+    val read = signature.map(s -> s.parameters).getOrElse(Vector.empty[Parameter]())
+    val segs = parsed(pattern).ok.getOrElse(Vector.empty[Seg]())
+    val bound = segs.filter(s -> !isLiteral(s)).map(s ->
+      val name = boundName(s).getOrElse("")
+      val place = if isRest(s) then InRest else InPath
+      Parameter(name, place, read.filter(p -> p.place == place && p.name == name).flatMap(p -> p.types), true)
+    )
+    bound ++ read.filter(p -> p.place == InQuery)
+
+// Gathers what a `RouteData` type's fields say of what they read, field by field; `RouteData`'s
+// template walks with it.
+class FieldDescriber(val parameters: Vector[Parameter], val contents: Vector[Content]): ShapeTypeVisitor
+  override variant(v: VariantShape) -> FieldDescriber = self
+
+  field[F: Input](f: FieldShape) -> FieldDescriber
+    if !isPositional(F.source()) then FieldDescriber(parameters ++ F.parameters(), contents ++ F.contents())
+    else if f.has(Bound)
+      val read = Parameter(f.name, placeOf(F.source()), Vector(F.valueType().getOrElse(f.fieldType)), true)
+      FieldDescriber(parameters :+ read, contents)
+    else self
