@@ -221,10 +221,12 @@ class Router private (
 
   // The router with `errors` rendering every error answered in its subtree, in place of any format it
   // set before: the errors of its own routes and of every router mounted under it that sets none of
-  // its own, whether a handler or a middleware covering it answers them, the `500` of a handler that
-  // traps, and the `404` and `405` the table answers under the prefix it is mounted at, which are
-  // rendered by the format every router mounted at the most specific prefix the path reaches shares,
-  // as their middleware is. The root's format renders too what the server answers itself.
+  // its own, whether a handler or a middleware covering it answers them, the `500` of either trapping,
+  // the server's answer to a streamed body whose read fails in either (`413`, `408`, `400`), and the
+  // `404` and `405` the table answers under the prefix it is mounted at, which are rendered by the
+  // format every router mounted at the most specific prefix the path reaches shares, as their
+  // middleware is. The root's format renders too what the server answers before a route or its
+  // middleware has the request.
   errorFormat(errors: ErrorFormat) -> Router = Router(declared, wraps, mounts, order, Some(errors))
 
   // The router with `child` mounted under `prefix`: each of `child`'s routes is reached at `prefix`
@@ -307,7 +309,7 @@ class Router private (
         Err(problem) -> problems.addOne(MalformedPattern(e.method, e.pattern, problem))
         Ok(segs) ->
           val format = formatOf(p.chain)
-          val handler = scoped(format, covered(p.chain, guarded(format, e.handler)))
+          val handler = scoped(format, covered(p.chain, e.handler))
           val leaf = Leaf(
             e.method,
             e.pattern,
@@ -740,8 +742,8 @@ private covered(chain: Vector[Wrap], inner: Handler) -> Handler = middlewareOf(c
 // How a table answers a request.
 data Dispatch
   // The route of `pattern` matched: `handler` is its handler with its middleware applied, handing on
-  // its error format and answering its trap in it, and `params` what its pattern binds, in the order
-  // the pattern binds them.
+  // its error format and answering a trap in either in it, and `params` what its pattern binds, in
+  // the order the pattern binds them.
   Matched(pattern: string, handler: Handler, params: Vector[(string, string)])
   // Routes match the path, but none for the request's method: `allow` names their methods in
   // alphabetical order, `HEAD` among them wherever `GET` is.

@@ -9,7 +9,7 @@ module dev.turbineserver.turbine.testing
 // its body. What only a server can do it refuses, trapping with a message naming
 // `TestClient.served`, rather than answer what the server would not: a request whose route streams its
 // body and a streamed response, whose bodies only a connection carries. A handler that traps traps the
-// test, since only a server runs the failure observers that render its `500`. The server's own headers
+// test, since only a server renders its `500` and runs the failure observers. The server's own headers
 // (`Date`, `Content-Length` and `Connection` on a response) are not added.
 //
 // A `TestClient.served(table)` serves the table on an ephemeral port of the loopback interface with

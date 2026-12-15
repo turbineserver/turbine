@@ -3,9 +3,11 @@ module dev.turbineserver.turbine
 // The error model. Every error response turbine makes is a `StatusError` rendered by one function, the
 // `ErrorFormat` in scope: the `404` and `405` a table answers itself, a typed handler's input that does
 // not read as its type (`400`, `415`), a `None` reply, an error a handler or a middleware answers as a
-// value, and the `500` of a handler that traps. A router sets the format of its subtree with
+// value, the `500` of a handler or a middleware that traps, and the server's answer to a streamed body
+// whose read fails in either (`413`, `408`, `400`). A router sets the format of its subtree with
 // `errorFormat`, as `use` adds middleware; a router setting none takes the one of the router it is
-// mounted in, and the root's takes `plainErrors`.
+// mounted in, and the root's takes `plainErrors`. What the server answers before a route or its
+// middleware has the request, the root's format renders.
 //
 // A format is a policy, so core holds only the mechanism and the plain-text default: a format such as
 // RFC 9457's `application/problem+json` is an add-on's function of this type.
@@ -42,9 +44,12 @@ impl From[FormError] for StatusError
 
 // What renders an error: given the error and the request it answers, it answers the headers and the
 // body to send. The request is `None` for an answer the server makes before it has one to give, a
-// request it could not read or one that ran too long. The response sent carries the error's status and
-// reason phrase whatever the format answered, and the error's headers in place of any of the same name
-// the format gave, so no format can lose a `405`'s `Allow`.
+// request it could not read or one that ran too long. For the `500` of a trap and for a streamed body
+// whose read failed it is the request as the server read it: its method, target, path, query, headers,
+// version and `remote`, without its body, its route and parameters, or anything a middleware changed or
+// added with `withValue`. The response sent carries the error's status and reason phrase whatever the
+// format answered, and the error's headers in place of any of the same name the format gave, so no
+// format can lose a `405`'s `Allow`.
 type ErrorFormat = @sendable (StatusError, Option[ServerRequest]) -> Response
 
 // The format every router uses unless it or a router it is mounted in sets another: the error's detail
@@ -73,16 +78,18 @@ private renderedBy(format: ErrorFormat, error: StatusError, request: Option[Serv
 // The format in scope for a request, handed on with it by the table.
 private data ErrorScope(format: ErrorFormat)
 
-// `handler` given each request carrying `format` as the one in scope.
-private scoped(format: ErrorFormat, handler: Handler) -> Handler = r -> handler(r.withValue(ErrorScope(format)))
-
-// `handler`, its trap answered by `format`'s `500`: the observer it registers is the last before the
-// handler runs, so it is the first the server runs, and every middleware's observer sees the rendered
-// `500` as the response decided so far. The failure's reason is never given to the format: it is the
-// server's to log, not the client's to read.
-private guarded(format: ErrorFormat, handler: Handler) -> Handler = r ->
-  r.onFailed((failure, _) -> renderedBy(format, StatusError(500), Some(failure.request)))
-  handler(r)
+// `handler` given each request carrying `format` as the one in scope, and `format` rendering the
+// answers the server makes itself while `handler` runs: the `500` of a trap anywhere inside it, its
+// middleware's included, and the `413`, `408` or `400` of a streamed body whose read fails there. The
+// server renders that `500` before it runs any failure observer, so every middleware's observer sees it
+// as the response decided so far. The format is given the request as the server read it, which the
+// server hands the page, and never the trap's reason, which is the server's to log, not the client's
+// to read.
+private scoped(format: ErrorFormat, handler: Handler) -> Handler = r ->
+  r.withErrorPage(
+    (status, asRead) -> renderedBy(format, StatusError(status), Some(asRead)),
+    () -> handler(r.withValue(ErrorScope(format)))
+  )
 
 // A reply's response, or the error it answers rendered by the format in scope for `request`.
 private answered(request: ServerRequest, reply: Result[Response, StatusError]) -> Response = reply match

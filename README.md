@@ -197,7 +197,7 @@ routers are mounted there, only what they share. Here `/nothing` answers `404` c
 Every error response turbine makes is a `StatusError(status, detail, headers)` rendered by one
 function, the router's `ErrorFormat`: the table's `404` and `405`, a typed handler's input that does
 not read as its type (`400`, or an add-on's `415`), a `None` reply, an error a handler or a middleware
-answers, the `500` of a handler that traps, and the answers the server makes itself. A handler signals
+answers, the `500` of either trapping, and the answers the server makes itself. A handler signals
 an error as a value, never by trapping; a middleware or a raw handler answers one through
 `errorResponse(request, error)`, which renders it in the format in scope for the request:
 
@@ -247,17 +247,21 @@ sets none either. Every middleware covering a route renders in the route's forma
 prefix the path reaches, or of every route matching the path, and where several routers stand there,
 only one they share.
 
-A handler that traps is answered `500` in its route's format, and the trap's message is never sent:
-it is the server's to log. Turbine renders it through the failure observer it registers last, just
-before the handler, so a middleware's own `onFailed` observer sees the rendered `500`. A middleware that
-traps before calling its handler is answered by the server's own `500`, which `table.serve` renders in
-the root's format, as it does every answer the server makes before a route has the request (`408`,
-`413`); the table's `errorPage` is that rendering, for serving `handle` with the engine's `serve`
-directly.
+A trap is answered `500` in the route's format, whether the handler traps or a middleware covering it,
+before or after calling it, and the trap's message is never sent: it is the server's to log. The `500`
+is rendered before any failure observer runs, so a middleware's `onFailed` observer sees it as the
+response so far. A streamed body whose read fails in the handler or a middleware is answered in the
+route's format too: `413` over the reader's limit, `408` too slow, `400` malformed. Every answer the
+server makes before a route or its middleware has the request, such as the `413` of a buffered body past
+`maxBodyBytes`, `table.serve` renders in the root's format; the table's `errorPage` is that rendering,
+for serving `handle` with the engine's `serve` directly.
 
-A format is a function from the error and the request, `None` for an answer the server makes itself,
-to the response's headers and body, so a format such as RFC 9457's `application/problem+json` is an
-add-on's value of `ErrorFormat`, not core's.
+A format is a function from the error and the request to the response's headers and body, so a format
+such as RFC 9457's `application/problem+json` is an add-on's value of `ErrorFormat`, not core's. The
+request is `None` for an answer the server makes before a route has it. For a trap's `500` and a failed
+streamed body it is the request as the server read it: the method, target, path, query, headers and
+`remote` are there, and the body, the route and its parameters, and whatever a middleware changed or
+added with `withValue` are not.
 
 ### Behind a reverse proxy
 
@@ -405,8 +409,8 @@ An in-process request comes from `127.0.0.1`, or the address `remote` names, wit
 `Content-Length` where it gives none, as a served one does, and a `HEAD` is answered without its body.
 What only a server can do, the in-process client refuses, trapping with a message naming
 `TestClient.served`: a route streaming its request body, a streamed response, and the `500` a
-trapping handler is answered with, which the server's failure observers render (in-process, the
-handler's trap traps the test). The served client answers exactly as a deployed server does, the
+trapping handler is answered with, which only a server renders (in-process, the handler's trap traps
+the test). The served client answers exactly as a deployed server does, the
 answers the server makes itself (`413` past `maxBodyBytes`, which `served` takes) included; its
 requests all come from `127.0.0.1`. Decoding a JSON response into a type is the `json-body` add-on's.
 
