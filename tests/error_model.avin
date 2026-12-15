@@ -7,6 +7,8 @@ module tests
 // is set.
 
 import avin.net.http.{Handler, NotAForm, ParamError, Response, ServerRequest}
+import avin.threads.{withDeadline, withTimeout}
+import avin.time.{now, seconds}
 
 import dev.turbineserver.turbine.{
   BodyStream, ErrorFormat, errorFormat, errorResponse, get, Middleware, plainErrors, router, scope, StatusError
@@ -258,6 +260,24 @@ trapped()
 
 // A typed handler that traps.
 trap() -> string = fail("secret")
+
+@test("a trap under a time limit is answered by the route's format, and the server goes on serving")
+timedTrap()
+  val limited: Middleware = next -> r -> withTimeout(seconds(30), _ -> next(r)).getOrElse(Response.text(503, "late"))
+  val table = compiled(
+    router().errorFormat(fmt("t")).get("/timeout", () -> withTimeout(seconds(30), _ -> trap())).get(
+      "/deadline",
+      () -> withDeadline(now() + seconds(30), _ -> trap()).ok
+    ).get("/nested", () -> withTimeout(seconds(30), _ -> withTimeout(seconds(20), _ -> trap()).getOrElse("late"))).mount(
+      "/limited",
+      router().use(limited).get("/x", () -> trap())
+    ).get("/ok", () -> withTimeout(seconds(30), _ -> "ok"))
+  )
+  val client = TestClient.served(table)
+  defer client.close()
+  for target in ["/timeout", "/deadline", "/nested", "/limited/x"]
+    assertEq(line(client.get(target)), "500 t 500")
+    assertEq(line(client.get("/ok")), "200 ok")
 
 @test("every middleware's failure observer sees the trapped handler's rendered 500")
 trapObserved()
