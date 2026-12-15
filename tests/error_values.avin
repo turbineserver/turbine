@@ -1,0 +1,183 @@
+module tests
+
+// The values an error carries to the format that renders it: given by `withValue`, read by type with
+// `value`, kept on every way an error takes to a format, and shown to nobody else.
+
+import avin.net.http.{NotAForm, ParamError, Response, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  ErrorFormat, errorFormat, errorResponse, get, Middleware, plainErrors, Router, router, StatusError
+}
+
+import dev.turbineserver.turbine.testing.TestClient
+
+// Why a request was refused, as a problem's type URI names it.
+data Why(uri: string)
+
+// The fields of a form that did not validate.
+data BadFields(names: Vector[string])
+
+trait Tagged: Sendable
+  tag -> string
+
+class Red(val depth: int): Tagged
+  override tag -> string = s"red $depth"
+
+// A format answering the values an error carries: `uri|fields`, each `-` where there is none.
+val carried: ErrorFormat = (e, _) -> Response.text(
+  e.status,
+  s"${e.value[Why]().map(w -> w.uri).getOrElse("-")}|${e.value[BadFields]().map(f -> f.names.mkString(",")).getOrElse("-")}"
+)
+
+// An error carrying both values, with a header given between them.
+val refused: StatusError = StatusError(422, "not valid").withValue(Why("/problems/form")).withHeader("X-Form", "f")
+  .withValue(BadFields(["name", "age"]))
+
+refuse() -> Result[string, StatusError] = Err(refused)
+
+// The error passed on by `?`.
+refuseThrough() -> Result[string, StatusError]
+  val text = refuse()?
+  Ok(s"never $text")
+
+// A middleware answering the error itself.
+val refusing: Middleware = _ -> r -> errorResponse(r, refused)
+
+// A router answering the error as a `Result`'s, by `?`, alone, and from a middleware and a raw handler.
+refusals() -> Router =
+  router().get("/err", () -> refuse()).get("/question", () -> refuseThrough()).get("/alone", () -> refused).get(
+    "/raw",
+    (r: ServerRequest) -> errorResponse(r, refused)
+  ).mount("/guarded", router().use(refusing).get("/x", say("x")))
+
+// What `client` answers for every refusal under `prefix`.
+assertRefusals(client: TestClient, prefix: string)
+  for target in ["/err", "/question", "/alone", "/raw", "/guarded/x"]
+    val r = client.get(s"$prefix$target")
+    assertEq(s"$target ${r.status} ${r.text}", s"$target 422 /problems/form|name,age")
+    assertEq(r.header("X-Form"), Some("f"))
+
+@test("an error's values of two types are each read by their type, and an absent type is `None`")
+valuesByType()
+  assertEq(refused.value[Why](), Some(Why("/problems/form")))
+  assertEq(refused.value[BadFields](), Some(BadFields(["name", "age"])))
+  assertEq(refused.value[string](), None)
+  assertEq(StatusError(404).value[Why](), None)
+
+@test("a second value of one type replaces the first and leaves the others and the first error")
+repeatedType()
+  val first = StatusError(400).withValue(Why("/a")).withValue(BadFields(["x"]))
+  val second = first.withValue(Why("/b"))
+  assertEq(second.value[Why](), Some(Why("/b")))
+  assertEq(second.value[BadFields](), Some(BadFields(["x"])))
+  assertEq(first.value[Why](), Some(Why("/a")))
+
+@test("an error's value is read by its exact type, as a request's is")
+exactType()
+  val e = StatusError(400).withValue(3).withValue(["a"])
+  assertEq(e.value[int](), Some(3))
+  assertEq(e.value[long](), None)
+  assertEq(e.value[Vector[int]](), None)
+  assertEq(e.value[Vector[string]](), Some(Vector("a")))
+  val asTrait = StatusError(400).withValue[Tagged](Red(2))
+  assertEq(asTrait.value[Tagged]().map(t -> t.tag), Some("red 2"))
+  assert(asTrait.value[Red]().isEmpty)
+  assert(StatusError(400).withValue(Red(2)).value[Tagged]().isEmpty)
+
+@test("`withHeader` keeps an error's values and `withValue` its status, detail and headers")
+headersAndValues()
+  val before = StatusError(409, "taken").withHeader("A", "1").withValue(Why("/a"))
+  val after = StatusError(409, "taken").withValue(Why("/a")).withHeader("A", "1")
+  for e in [before, after]
+    assertEq(e.status, 409)
+    assertEq(e.detail, "taken")
+    assertEq(e.headers, Vector(("A", "1")))
+    assertEq(e.value[Why](), Some(Why("/a")))
+  assertEq(before, after)
+
+@test("values reach the format from a handler's `Err`, `?`, a lone error, a raw handler and a middleware")
+everyPath()
+  val table = compiled(refusals().errorFormat(carried))
+  assertRefusals(TestClient(table), "")
+  val served = TestClient.served(table)
+  defer served.close()
+  assertRefusals(served, "")
+
+@test("values reach the format of the router an error's router is mounted in, or its own")
+mountedPaths()
+  val inherited = compiled(router().errorFormat(carried).mount("/a", router().mount("/b", refusals())))
+  assertRefusals(TestClient(inherited), "/a/b")
+  val served = TestClient.served(inherited)
+  defer served.close()
+  assertRefusals(served, "/a/b")
+  assertRefusals(TestClient(compiled(router().mount("/a", refusals().errorFormat(carried)))), "/a")
+
+@test("values reach the format from a router answering one host")
+hostedPaths()
+  val table = compiled(router().errorFormat(carried).host("*.example.com", refusals()))
+  for target in ["/err", "/question", "/alone", "/raw", "/guarded/x"]
+    val r = table.handle(ServerRequest("GET", target, [("Host", "www.example.com")]))
+    assertEq(s"$target ${r.status} ${r.text}", s"$target 422 /problems/form|name,age")
+
+@test("`plainErrors` ignores an error's values, and only the error's own headers are sent")
+plainIgnores()
+  assertEq(plainErrors(refused, None).text, "not valid\n")
+  assertEq(plainErrors(StatusError(404).withValue(Why("/a")), None).text, "Not Found\n")
+  val table = compiled(refusals())
+  val bare = compiled(router().get("/err", () -> StatusError(422, "not valid").withHeader("X-Form", "f")))
+  assertEq(TestClient(table).get("/err").text, "not valid\n")
+  assertEq(TestClient(table).get("/err").headers, TestClient(bare).get("/err").headers)
+
+@test("an error's values show in neither its message, its `Display` nor its `Debug`")
+notShown()
+  assertEq(refused.message, "422 Unprocessable Content: not valid")
+  assertEq(s"$refused", refused.message)
+  assertEq(f"$refused%?", "StatusError(422, \"not valid\", [(\"X-Form\", \"f\")])")
+
+trappingReply() -> string = fail("trapped")
+
+@test("the errors turbine makes itself carry no values")
+ownErrorsCarryNone()
+  val table = compiled(
+    router().errorFormat(carried).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
+      "/trap",
+      () -> trappingReply()
+    )
+  )
+  val client = TestClient.served(table)
+  defer client.close()
+  for (target, status) in [("/nothing", 404), ("/users/x", 400), ("/maybe", 404), ("/trap", 500)]
+    val r = client.get(target)
+    assertEq(s"$target ${r.status} ${r.text}", s"$target $status -|-")
+  assertEq(client.post("/maybe", "").text, "-|-")
+  assertEq(
+    StatusError.from(ParamError.Missing("query parameter", "q")),
+    StatusError(400, "the query parameter `q` is missing")
+  )
+  assert(StatusError.from(NotAForm("a/b", None)).value[Why]().isEmpty)
+
+@test("errors are equal where their values are, in whatever order they were given")
+equality()
+  val a = StatusError(400).withValue(Why("/a")).withValue(BadFields(["x"]))
+  val b = StatusError(400).withValue(BadFields(["x"])).withValue(Why("/a"))
+  assertEq(a, b)
+  assertEq(a.hash(), b.hash())
+  assert(a != StatusError(400))
+  assert(StatusError(400) != a)
+  assert(a != b.withValue(Why("/b")))
+  assert(StatusError(400).withValue(1) != StatusError(400).withValue(long(1)))
+  assertEq(StatusError(404, "x", [("A", "1")]), StatusError(404, "x").withHeader("A", "1"))
+  assert(StatusError(404) != StatusError(404, "x"))
+
+// What a reader of a `Result` makes of it, by the error's parts.
+described(reply: Result[string, StatusError]) -> string = reply match
+  Ok(text) -> text
+  Err(StatusError(404, _, _)) -> "absent"
+  Err(StatusError(status, detail, headers)) if headers.isEmpty -> s"$status $detail"
+  Err(_) -> "with headers"
+
+@test("an error is taken apart by its status, detail and headers, whatever values it carries")
+takenApart()
+  assertEq(described(Err(StatusError(404).withValue(Why("/a")))), "absent")
+  assertEq(described(Err(StatusError(409, "taken"))), "409 taken")
+  assertEq(described(refuse()), "with headers")

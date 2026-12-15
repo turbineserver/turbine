@@ -19,11 +19,71 @@ import avin.net.http.{FormError, Handler, ParamError, reasonPhrase, Response, Se
 // renders, as `Allow` on a `405` or `WWW-Authenticate` on a `401`. A typed handler answers one as its
 // reply, alone or as the error of a `Result`, and a middleware or a raw handler answers one through
 // `errorResponse`; either way the format in scope renders it.
-data StatusError(status: int, detail: string = "", headers: Vector[(string, string)] = Vector.empty[(string, string)]())
+//
+// An error also carries the values `withValue` gave it, one of each type, for a format that knows
+// their types to read with `value`: a problem's type URI, the fields that did not validate. They are
+// for the format alone: turbine never sends one, `plainErrors` reads none, the errors turbine makes
+// itself carry none, and neither the message nor the `Display` and `Debug` forms show that there are
+// any.
+//
+// A program makes one with `StatusError(status, detail, headers)` and takes one apart with the same
+// pattern, `Err(StatusError(404, _, _))`. The pattern is an extractor's, so a `match` by it has an arm
+// for the rest. Two errors are equal where their statuses, details, headers and values are, whatever
+// order the values were given in.
+object StatusError: Extractor[StatusError, (int, string, Vector[(string, string)])]
+  apply(
+      status: int,
+      detail: string = "",
+      headers: Vector[(string, string)] = Vector.empty[(string, string)]()
+  ) -> StatusError = StatusError(status, detail, headers, Vector.empty[Carried]())
 
-impl StatusError
+  override unapply(error: StatusError) -> Option[(int, string, Vector[(string, string)])] =
+    Some((error.status, error.detail, error.headers))
+
+class StatusError private (
+    val status: int,
+    val detail: string,
+    val headers: Vector[(string, string)],
+    private val values: Vector[Carried]
+): Sendable
   // The error with the header `name: value` added to those its response carries.
-  withHeader(name: string, value: string) -> StatusError = StatusError(status, detail, headers :+ (name, value))
+  withHeader(name: string, value: string) -> StatusError =
+    StatusError(status, detail, headers :+ (name, value), values)
+
+  // The error carrying `value` as its `T`, for the format that renders it to read. The type is the key,
+  // compared exactly, as `ServerRequest.withValue` compares it: a value given as a `T` replaces the one
+  // of that `T` the error carried, and is read by `value[T]()` and by no other type's, a supertype's or
+  // a subtype's. Two values of one type are given as two types of the program's own. The error this is
+  // called on is unchanged.
+  withValue[T: Sendable](value: T) -> StatusError =
+    StatusError(status, detail, headers, values.filter(v -> v is not _: CarriedAs[T]) :+ CarriedAs(value))
+
+  // The value the error carries as its `T`, given by `withValue`; `None` where it carries none.
+  value[T: Sendable]() -> Option[T]
+    for v in values
+      v match
+        c: CarriedAs[T] -> return Some(c.value)
+        _ -> ()
+    None
+
+// A value an error carries, found again by the exact type `T` it was given as.
+private trait Carried: Sendable
+
+private class CarriedAs[T: Sendable](val value: T): Carried derives Eq, Hash
+
+impl Eq for StatusError
+  equals(other: StatusError) -> bool =
+    (status, detail, headers) == (other.status, other.detail, other.headers)
+      && values.length == other.values.length
+      && values.forall(v -> other.values.contains(v))
+
+// The values take no part, so a value's own hash is never asked for; equal errors still agree.
+impl Hash for StatusError
+  hash() -> long = (status, detail, headers).hash()
+
+// The call that makes the error, without its values: `StatusError(404, "no user 7", [])`.
+impl Debug for StatusError
+  debug(out: Writer, spec: FormatSpec) = out.writeField(f"StatusError($status, $detail%?, $headers%?)", spec)
 
 impl Error for StatusError
   // The status and its reason phrase, then the detail where there is one: `404 Not Found: no user 7`.

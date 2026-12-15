@@ -263,6 +263,33 @@ streamed body it is the request as the server read it: the method, target, path,
 `remote` are there, and the body, the route and its parameters, and whatever a middleware changed or
 added with `withValue` are not.
 
+What a format needs beyond the status and the detail, such as a problem's type URI or the fields that
+did not validate, an error carries as typed values: `error.withValue(v)` answers the error carrying
+`v`, and `error.value[T]()` reads the one of type `T`, `None` where there is none, as
+`ServerRequest`'s methods of those names do. The type is the key, compared exactly, so a second value
+of one type replaces the first:
+
+```avin
+import avin.net.http.Response
+import dev.turbineserver.turbine.{ErrorFormat, errorFormat, get, router, StatusError}
+
+// The fields of a request that did not validate.
+data Invalid(fields: Vector[string])
+
+// Errors as their detail, then the invalid fields where the error carries them.
+val withFields: ErrorFormat = (e, _) -> e.value[Invalid]() match
+  Some(invalid) -> Response.text(e.status, s"${e.detail}: ${invalid.fields.mkString(", ")}")
+  None -> Response.text(e.status, e.detail)
+
+val signup = router
+  errorFormat(withFields)
+  get("/signup", () -> StatusError(422, "some fields are not valid").withValue(Invalid(["name", "age"])))
+```
+
+`/signup` answers `422` with `some fields are not valid: name, age`. Values are for the format alone:
+they are never sent by turbine, `plainErrors` ignores them, the error's message does not show them, and
+the errors turbine makes itself carry none.
+
 ### Behind a reverse proxy
 
 A proxy in front of the server reports the client's address, scheme and host in `Forwarded` or

@@ -54,3 +54,17 @@ readmeErrors()
 @test("the README's error example as a builder answers the same")
 readmeErrorsBuilt()
   readmeErrorAnswers(compiled(readmeErrorSiteBuilt))
+
+data ReadmeInvalid(fields: Vector[string])
+
+val readmeWithFields: ErrorFormat = (e, _) -> e.value[ReadmeInvalid]() match
+  Some(invalid) -> Response.text(e.status, s"${e.detail}: ${invalid.fields.mkString(", ")}")
+  None -> Response.text(e.status, e.detail)
+
+val readmeSignup = router
+  errorFormat(readmeWithFields)
+  get("/signup", () -> StatusError(422, "some fields are not valid").withValue(ReadmeInvalid(["name", "age"])))
+
+@test("the README's error values example: a format listing the invalid fields an error carries")
+readmeErrorValues()
+  assertEq(got(compiled(readmeSignup), "/signup"), "422 some fields are not valid: name, age")
