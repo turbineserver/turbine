@@ -15,17 +15,37 @@ module dev.turbineserver.turbine
 import avin.net.http.FromParam
 
 // The text an author attaches to a route: a line saying what it does, a longer description, the
-// groups it belongs to and a name a program may know it by, each empty where not given. Turbine
-// gives them back as written and checks none of them. A verb's `about` takes one, or the summary alone:
+// groups it belongs to, a name a program may know it by, and a text for each of its parameters it
+// names, each empty where not given. Turbine gives them back as written and checks none of them but
+// the names in `parameters`: each must be a parameter of the route, one its full pattern binds or its
+// handler reads from the query, or `compile` reports `UnknownDescribedParameter`. A text given here
+// stands for every parameter of its name, in place of one the handler's types give. A verb's `about`
+// takes one, or the summary alone:
 //
 //   get("/users/:id", findUser, about = "One user")
 //   post("/users", addUser, about = About("Add a user", tags = ["users"], name = "addUser"))
+//   get("/files/*rest", serve, about = About("A file", parameters = {"rest": "Its path"}))
 data About(
     summary: string = "",
     description: string = "",
     tags: Vector[string] = Vector.empty[string](),
-    name: string = ""
+    name: string = "",
+    parameters: Map[string, string] = Map.empty[string, string]()
 )
+
+// Describes the parameter that the field of a `Query` or `RouteData` type it marks reads, for every
+// route whose handler reads the type. A route's `About.parameters` may give its own text instead.
+//
+//   data Paging(@Describe("The page to show, from 1") page: int = 1) derives Query
+data Describe(text: string)
+impl Annotation for Describe
+
+// The text `f` is marked with by `@Describe`, empty where it has none.
+private describedAs(f: FieldShape) -> string = f.annotation[Describe]().map(d -> d.text).getOrElse("")
+
+// The first text of `readings` that is not empty, or empty where they have none.
+private firstDescription(readings: Vector[Parameter]) -> string =
+  readings.map(p -> p.description).find(d -> !d.isEmpty).getOrElse("")
 
 // The text a verb was given, `None` where it was given none.
 private attached(about: string | About) -> Option[About] = about match
@@ -45,20 +65,30 @@ data Place
 // request must give it, as it must a path parameter and a query parameter without a default. `types`
 // holds each type once, in the order the handler reads them: one for a parameter read once, several
 // for one read as different types, whose text must read as every one of them, and none for a parameter
-// nothing reads or whose input does not say its type.
-data Parameter(name: string, place: Place, types: Vector[FieldType], required: bool)
+// nothing reads or whose input does not say its type. `description` says what it is, empty where
+// nothing describes it: the route's `About.parameters` text of its name where there is one, and
+// otherwise the first text the handler's types give it, in the order the handler reads them.
+data Parameter(name: string, place: Place, types: Vector[FieldType], required: bool, description: string = "")
 
 // Where an input of the source `s`, which reads the path, reads it.
 private placeOf(s: Source) -> Place = if s == FromRest then InRest else InPath
 
 // `readings` with those of one parameter made one, where the first of them stands: of every type they
-// read it as, and required where one of them requires it.
+// read it as, required where one of them requires it, and described by the first of them that is.
 private merged(readings: Vector[Parameter]) -> Vector[Parameter]
   val out = Buffer[Parameter]()
   for r in readings
     if !out.exists(p -> p.place == r.place && p.name == r.name)
       val same = readings.filter(p -> p.place == r.place && p.name == r.name)
-      out.addOne(Parameter(r.name, r.place, same.flatMap(p -> p.types).distinct, same.exists(p -> p.required)))
+      out.addOne(
+        Parameter(
+          r.name,
+          r.place,
+          same.flatMap(p -> p.types).distinct,
+          same.exists(p -> p.required),
+          firstDescription(same)
+        )
+      )
   out.toVector
 
 // What a body is: its content type, or a range of them such as `*/*`, and the values `withValue` gave
@@ -152,16 +182,29 @@ class Signature private (private val told: @sendable () -> Told): Sendable
 impl Endpoint
   // The route's parameters, each once: every one its full pattern binds, those of the prefixes it is
   // mounted under included, in the pattern's order, and then those a typed handler reads from the
-  // query. A raw handler's have no types.
+  // query. A raw handler's have no types. Each is described by the route's `About.parameters` text of
+  // its name where there is one, and otherwise as the handler's types describe it.
   parameters -> Vector[Parameter]
     val read = signature.map(s -> s.parameters).getOrElse(Vector.empty[Parameter]())
     val segs = parsed(pattern).ok.getOrElse(Vector.empty[Seg]())
     val bound = segs.filter(s -> !isLiteral(s)).map(s ->
       val name = boundName(s).getOrElse("")
       val place = if isRest(s) then InRest else InPath
-      Parameter(name, place, read.filter(p -> p.place == place && p.name == name).flatMap(p -> p.types), true)
+      val same = read.filter(p -> p.place == place && p.name == name)
+      Parameter(name, place, same.flatMap(p -> p.types), true, firstDescription(same))
     )
-    bound ++ read.filter(p -> p.place == InQuery)
+    val given = about.map(a -> a.parameters).getOrElse(Map.empty[string, string]())
+    (bound ++ read.filter(p -> p.place == InQuery)).map(p ->
+      Parameter(p.name, p.place, p.types, p.required, given.getOrElse(p.name, p.description))
+    )
+
+// The names `e.about` gives a text in `parameters` for that are not among the route's parameters, in
+// the order of their names; empty where the pattern is malformed, which `compile` reports on its own.
+private unknownDescribed(e: Endpoint) -> Vector[string]
+  val given = e.about.map(a -> a.parameters.keys.toVector).getOrElse(Vector.empty[string]())
+  if given.isEmpty || parsed(e.pattern).ok.isEmpty then return Vector.empty[string]()
+  val names = e.parameters.map(p -> p.name)
+  given.filter(n -> !names.contains(n)).sorted
 
 // Gathers what a `RouteData` type's fields say of what they read, field by field; `RouteData`'s
 // template walks with it.
@@ -171,7 +214,8 @@ class FieldDescriber(val parameters: Vector[Parameter], val contents: Vector[Con
   field[F: Input](f: FieldShape) -> FieldDescriber
     if !isPositional(F.source()) then FieldDescriber(parameters ++ F.parameters(), contents ++ F.contents())
     else if f.has(Bound)
-      val read = Parameter(f.name, placeOf(F.source()), Vector(F.valueType().getOrElse(f.fieldType)), true)
+      val read =
+        Parameter(f.name, placeOf(F.source()), Vector(F.valueType().getOrElse(f.fieldType)), true, describedAs(f))
       FieldDescriber(parameters :+ read, contents)
     else self
 
@@ -184,4 +228,4 @@ class QueryDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
   field[F: FromParam](f: FieldShape) -> QueryDescriber
     val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
     val required = !f.hasDefault && F.whenMissing().isEmpty
-    QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required))
+    QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required, describedAs(f)))

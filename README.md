@@ -462,14 +462,24 @@ A router can say what its routes are, for a program that writes their documentat
 of them. Every verb, in both forms, takes a text for the route as `about`: a summary alone, or an
 `About` with a longer `description`, `tags` and a `name` too. Turbine gives the text back as written.
 
-```avin
-import dev.turbineserver.turbine.{About, get, Query, router}
+Each parameter can be described as well. A field of a `Query` or `RouteData` type says what its
+parameter is with `@Describe`, for every route that reads the type; a route's `About` describes any of
+its parameters by name in `parameters`, which a handler reading plain values such as `id: long` needs.
+A name there that is not a parameter of the route is an error `compile` reports,
+`UnknownDescribedParameter`.
 
-data Paging(page: int = 1, size: int = 20, sort: string) derives Query
+```avin
+import dev.turbineserver.turbine.{About, Describe, get, Query, router}
+
+data Paging(@Describe("The page to show") page: int = 1, size: int = 20, sort: string) derives Query
 
 val people = router
   get("/people", (p: Paging) -> s"page ${p.page}", about = "Everyone, a page at a time")
-  get("/people/:id", (id: long) -> s"person $id", about = About("One person", tags = ["people"], name = "findPerson"))
+  get(
+    "/people/:id",
+    (id: long) -> s"person $id",
+    about = About("One person", tags = ["people"], name = "findPerson", parameters = {"id": "Their number"})
+  )
 ```
 
 `endpoints()`, on a router or its table, lists the routes with their texts and with what the types of
@@ -478,23 +488,29 @@ their handlers say:
 ```avin
 import dev.turbineserver.turbine.{Endpoint, Parameter}
 
-described(p: Parameter) -> string =
-  s"${p.name}: ${p.types.map(t -> t.text()).mkString(" & ")}${if p.required then "" else ", optional"}"
+described(p: Parameter) -> string
+  val optional = if p.required then "" else ", optional"
+  val text = if p.description.isEmpty then "" else " - " + p.description
+  s"${p.name}: ${p.types.map(t -> t.text()).mkString(" & ")}$optional$text"
 
 line(e: Endpoint) -> string
   val summary = e.about.map(a -> a.summary).getOrElse("")
   s"${e.method} ${e.pattern} (${e.parameters.map(described).mkString("; ")}) $summary"
 
-// GET /people (page: int, optional; size: int, optional; sort: string) Everyone, a page at a time
-// GET /people/:id (id: long) One person
+// GET /people (page: int, optional - The page to show; size: int, optional; sort: string) Everyone, a page at a time
+// GET /people/:id (id: long - Their number) One person
 people.endpoints().map(line)
 ```
 
 - `parameters` are the route's parameters, each listed once: those its full pattern binds, its mount
   prefixes included, then those its handler reads from the query. Each has its `name`, its `place`
-  (`InPath`, `InRest` for a `*name` parameter, `InQuery`), the `types` it is read as, and whether it is
-  `required`, as a query parameter without a default is. `types` holds one type unless a handler reads
-  the parameter several times as different ones, and none where nothing reads it.
+  (`InPath`, `InRest` for a `*name` parameter, `InQuery`), the `types` it is read as, whether it is
+  `required`, as a query parameter without a default is, and its `description`, empty where nothing
+  describes it. `types` holds one type unless a handler reads the parameter several times as different
+  ones, and none where nothing reads it.
+- A parameter described more than once takes one text: the route's `About.parameters` text of its
+  name where there is one, since it is written for that route alone, and otherwise the first
+  `@Describe` text among the fields that read it, in the order the handler reads them.
 - `signature` is `None` for a raw `Handler`, which says nothing more. A typed handler's has the `body` it
   reads, whole or `streamed`, and the `answers` its result's type tells of: a `string`'s `200`, a `unit`'s
   `204`, the `404` of an `Option`.

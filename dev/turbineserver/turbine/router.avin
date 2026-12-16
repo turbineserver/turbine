@@ -472,9 +472,10 @@ class Router private (
             Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
             None -> ()
           val signature = d.typed.map(t -> t.signature)
-          found.addOne(
-            Placed(Endpoint(d.method, full, d.handler, middleware, d.streams, host, d.about, signature), chain)
-          )
+          val endpoint = Endpoint(d.method, full, d.handler, middleware, d.streams, host, d.about, signature)
+          for name in unknownDescribed(endpoint)
+            problems.addOne(UnknownDescribedParameter(d.method, full, name))
+          found.addOne(Placed(endpoint, chain))
 
 // The host pattern `written` as compared, lower-cased and without a trailing `.`, or what is wrong
 // with it.
@@ -649,6 +650,9 @@ data RouteError
   SamePaths(method: string, first: string, second: string)
   // The typed handler of the route of `method` and `pattern` does not fit the pattern.
   HandlerMismatch(method: string, pattern: string, problem: HandlerProblem)
+  // The `About` of the route of `method` and `pattern` describes the parameter `name`, which its full
+  // pattern does not bind and its handler does not read from the query.
+  UnknownDescribedParameter(method: string, pattern: string, name: string)
   // A router is given a malformed host pattern, `pattern` as written, inside the router reached at
   // `at`; `problem` says what is wrong, and the routes under it are left out.
   BadHost(at: string, pattern: string, problem: string)
@@ -666,6 +670,11 @@ impl Error for RouteError
     DuplicateRoute(method, pattern) -> s"the route $method `$pattern` is declared more than once"
     SamePaths(method, first, second) -> s"the routes $method `$first` and $method `$second` match the same paths"
     HandlerMismatch(method, pattern, problem) -> s"the route $method `$pattern` does not fit its handler: $problem"
+    UnknownDescribedParameter(
+      method,
+      pattern,
+      name
+    ) -> s"the route $method `$pattern` describes the parameter `$name`, which it does not have"
     BadHost(at, pattern, problem) -> s"the host pattern `$pattern` under `$at` is malformed: $problem"
     NestedHost(outer, inner) -> s"the host `$inner` stands inside the host `$outer`"
     DuplicateHost(pattern) -> s"the host `$pattern` is given more than once"
