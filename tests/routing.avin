@@ -220,17 +220,8 @@ inOrder(order: Vector[int]) -> Router
   r
 
 val specificityProbes: Vector[string] = Vector(
-  "/",
-  "/users",
-  "/users/",
-  "/users/me",
-  "/users/7",
-  "/users/me/posts",
-  "/users/7/posts",
-  "/users/7/posts/1",
-  "/users/me/other",
-  "/x",
-  "/x/y"
+  "/", "/users", "/users/", "/users/me", "/users/7", "/users/me/posts", "/users/7/posts", "/users/7/posts/1",
+  "/users/me/other", "/x", "/x/y"
 )
 
 @test("dispatch is the same whatever order the routes are declared in")
@@ -242,16 +233,8 @@ specificityOrder()
     Vector(2, 4, 6, 0, 7, 1, 3, 5)
   )
   val expected = Vector(
-    "200 root",
-    "200 users rest rest=",
-    "200 users rest rest=",
-    "200 me",
-    "200 user id=7",
-    "200 my posts",
-    "200 posts id=7",
-    "200 users rest rest=7/posts/1",
-    "200 users rest rest=me/other",
-    "200 top top=x",
+    "200 root", "200 users rest rest=", "200 users rest rest=", "200 me", "200 user id=7", "200 my posts",
+    "200 posts id=7", "200 users rest rest=7/posts/1", "200 users rest rest=me/other", "200 top top=x",
     "200 all all=x/y"
   )
   for order in orders
