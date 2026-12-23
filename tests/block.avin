@@ -8,9 +8,8 @@ import dev.turbineserver.turbine.{
 }
 
 // Each endpoint of `r` as its method, its full pattern and how many middleware cover it.
-shape(r: Router) -> Vector[string] = r.endpoints().map(
-  e -> s"${e.method} ${e.pattern} ${e.middleware.length}"
-)
+shape(r: Router) -> Vector[string] =
+  r.endpoints().map(e -> s"${e.method} ${e.pattern} ${e.middleware.length}")
 
 @test("a block declares a route for every verb, and `route` for any method")
 blockVerbs()
@@ -28,9 +27,7 @@ blockVerbs()
   for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "PURGE"]
     assertEq(got(table, method, "/r"), s"200 ${method.toLower}")
 
-@test(
-  "a block answers the same endpoints and dispatch as the builder form declaring the same routes"
-)
+@test("a block answers the same endpoints and dispatch as the builder form declaring the same routes")
 blockEquivalent()
   val users = router().get("/me", say("me")).get("/:id", say("user"))
   val built = router()
@@ -133,9 +130,7 @@ blockScopeAtRoot()
   assertEq(got(table, "/x"), "200 s(x)")
   assertEq(got(table, "/y"), "200 y")
 
-@test(
-  "a block's middleware runs in the order written, the first outermost, before or after its routes"
-)
+@test("a block's middleware runs in the order written, the first outermost, before or after its routes")
 blockMiddlewareOrder()
   val api = router
     get("/x", say("x"))
@@ -176,9 +171,7 @@ blockMiddlewareShortCircuit()
   assertEq(got(table, "/open"), "200 open")
   assertEq(got(table, "/admin/x"), "401 outer(denied)")
 
-@test(
-  "a scope's middleware answering without its handler answers its unmatched requests, and no others"
-)
+@test("a scope's middleware answering without its handler answers its unmatched requests, and no others")
 blockMiddlewareShortCircuitUnmatched()
   val api = router
     get("/open", say("open"))
@@ -191,9 +184,7 @@ blockMiddlewareShortCircuitUnmatched()
   assertEq(got(table, "/nothing"), "404 Not Found")
   assertEq(got(table, "POST", "/open"), "405 Method Not Allowed")
 
-@test(
-  "a scope's middleware runs around a 404 or 405 under its prefix, inside its parents', as a mount's does"
-)
+@test("a scope's middleware runs around a 404 or 405 under its prefix, inside its parents', as a mount's does")
 blockMiddlewareOnUnmatched()
   val api = router
     use(tag("a"))
@@ -251,9 +242,10 @@ blockIntoBuilder()
   val admin = router
     use(tag("admin"))
     get("/stats", say("stats"))
-  val table = compiled(
-    router().use(tag("app")).mount("/admin", admin).mount("/staff", admin).get("/", say("home"))
-  )
+  val table = compiled(router().use(tag("app")).mount("/admin", admin).mount("/staff", admin).get(
+    "/",
+    say("home"),
+  ))
   assertEq(got(table, "/admin/stats"), "200 app(admin(stats))")
   assertEq(got(table, "/staff/stats"), "200 app(admin(stats))")
   assertEq(got(table, "/"), "200 app(home)")
@@ -274,9 +266,7 @@ builderIntoBlock()
   assertEq(got(table, "/reports/daily"), "200 app(daily)")
   assertEq(got(table, "/v2/billing/invoices"), "200 app(billing(invoices))")
 
-@test(
-  "a block-built router is an ordinary router: the builder's methods derive from it and leave it as it was"
-)
+@test("a block-built router is an ordinary router: the builder's methods derive from it and leave it as it was")
 blockThenBuilder()
   val base = router
     get("/a", say("a"))
@@ -304,9 +294,7 @@ blockInline()
   val api = router(get("/x", say("x")))
   assertEq(got(compiled(api), "/x"), "200 x")
 
-@test(
-  "the router a block answers stays as it was when a closure made in the block declares more after it"
-)
+@test("the router a block answers stays as it was when a closure made in the block declares more after it")
 blockClosureAfterwards()
   var later: () -> unit = () -> ()
   val api = router

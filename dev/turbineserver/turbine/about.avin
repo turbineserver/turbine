@@ -43,9 +43,8 @@ data Describe(text: string)
 impl Annotation for Describe
 
 // The text `f` is marked with by `@Describe`, empty where it has none.
-private describedAs(
-    f: FieldShape
-) -> string = f.annotation[Describe]().map(d -> d.text).getOrElse("")
+private describedAs(f: FieldShape) -> string =
+  f.annotation[Describe]().map(d -> d.text).getOrElse("")
 
 // The first text of `readings` that is not empty, or empty where they have none.
 private firstDescription(readings: Vector[Parameter]) -> string =
@@ -102,16 +101,14 @@ private merged(readings: Vector[Parameter]) -> Vector[Parameter]
   for r in readings
     if not out.exists(p -> p.place == r.place and p.name == r.name)
       val same = readings.filter(p -> p.place == r.place and p.name == r.name)
-      out.addOne(
-        Parameter(
-          r.name,
-          r.place,
-          same.flatMap(p -> p.types).distinct,
-          same.exists(p -> p.required),
-          firstDescription(same),
-          schemasOf(same),
-        )
-      )
+      out.addOne(Parameter(
+        r.name,
+        r.place,
+        same.flatMap(p -> p.types).distinct,
+        same.exists(p -> p.required),
+        firstDescription(same),
+        schemasOf(same),
+      ))
   out.toVector
 
 // Every schema `readings` give, each once, in the order they give them.
@@ -140,10 +137,8 @@ class Content private (val contentType: string, private val values: Vector[Carri
 // Two contents are equal where their content types and their values are, whatever order the values
 // were given in.
 impl Eq for Content
-  equals(other: Content) -> bool = contentType == other.contentType and sameCarried(
-    values,
-    other.values,
-  )
+  equals(other: Content) -> bool =
+    contentType == other.contentType and sameCarried(values, other.values)
 
 impl Hash for Content
   hash -> long = contentType.hash
@@ -180,15 +175,14 @@ impl Told
 // What the input `A` says of itself, read from the route parameter `at` where it is read by position.
 private toldIn[A: Input](at: string) -> Told
   val here =
-    if isPositional(A.source()) then Vector(
-      Parameter(
+    if isPositional(A.source())
+      Vector(Parameter(
         at,
         placeOf(A.source()),
         A.valueType().toVector,
         true,
         schemas = A.valueSchema().toVector,
-      )
-    )
+      ))
     else Vector.empty[Parameter]()
   Told(
     here ++ A.parameters(),
@@ -198,12 +192,8 @@ private toldIn[A: Input](at: string) -> Told
   )
 
 // What the reply `O` says of itself.
-private toldOut[O: Reply]() -> Told = Told(
-  Vector.empty[Parameter](),
-  Vector.empty[Source](),
-  Vector.empty[Content](),
-  O.answers(),
-)
+private toldOut[O: Reply]() -> Told =
+  Told(Vector.empty[Parameter](), Vector.empty[Source](), Vector.empty[Content](), O.answers())
 
 // What a typed handler reads and answers, as the types it is declared with say. Each member asks those
 // types when it is called, so a program that never asks pays nothing for a description.
@@ -216,9 +206,10 @@ class Signature private (private val told: @sendable () -> Told): Sendable
   // does not say whether the handler reads the request's body.
   body -> Option[RequestBody]
     val t = told()
-    if t.bodies.isEmpty then None else Some(
-      RequestBody(t.bodies.contains(FromStream), t.contents.distinct)
-    )
+    if t.bodies.isEmpty
+      None
+    else
+      Some(RequestBody(t.bodies.contains(FromStream), t.contents.distinct))
 
   // The answers the result's type tells of, each once; empty where it tells of none. The errors
   // turbine answers itself, such as the `400` for a parameter that does not read, are not among them.
@@ -269,10 +260,8 @@ class FieldDescriber(
   override variant(v: VariantShape) -> FieldDescriber = self
 
   field[F: Input](f: FieldShape) -> FieldDescriber
-    if not isPositional(F.source()) then FieldDescriber(
-      parameters ++ F.parameters(),
-      contents ++ F.contents(),
-    )
+    if not isPositional(F.source())
+      FieldDescriber(parameters ++ F.parameters(), contents ++ F.contents())
     else if f.has(Bound)
       val read =
         Parameter(

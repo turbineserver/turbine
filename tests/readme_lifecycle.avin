@@ -26,9 +26,8 @@ class ReadmePool(val url: string): Service
     open.store(false)
     Ok(())
 
-  query(sql: string) -> string = if open.load() then s"the rows of $sql" else fail(
-    "the pool is closed"
-  )
+  query(sql: string) -> string =
+    if open.load() then s"the rows of $sql" else fail("the pool is closed")
 
   isOpen() -> bool = open.load()
 
@@ -37,10 +36,8 @@ readmeRoutes(pool: ReadmePool, life: Lifecycle) -> Router = router
   get("/items", () -> pool.query("items"))
   get(
     "/readyz",
-    () -> if life.isReady() then Response.text(200, "ok") else Response.text(
-      503,
-      s"${life.state()}",
-    ),
+    () -> if life.isReady() then Response.text(200, "ok")
+      else Response.text(503, s"${life.state()}"),
   )
 
 // The README's `main`, compiled and not run, since it serves on port 8080 until a signal.
@@ -53,9 +50,7 @@ readmeShopMain()
     Ok(ended) -> if not ended.drained then eprintln("requests were still running at the deadline")
     Err(e) -> eprintln(e.message)
 
-@test(
-  "the README's shop starts its pool before it serves, answers from it, and closes it once stopped"
-)
+@test("the README's shop starts its pool before it serves, answers from it, and closes it once stopped")
 readmeShopRuns()
   val pool = ReadmePool("postgres://localhost/shop")
   val mailed = Atomic(0)

@@ -99,10 +99,8 @@ signalled(life: Lifecycle, sig: int, twice: bool) -> (Ended, string)
 @test("services start in order before the server listens and stop in the reverse after it drains")
 startAndStopOrder()
   val log = Log()
-  val life = lifecycle(
-    [logged(log, "db"), logged(log, "cache"), logged(log, "worker")],
-    signals = [],
-  )
+  val life =
+    lifecycle([logged(log, "db"), logged(log, "cache"), logged(log, "worker")], signals = [])
   val held = Atomic[Option[TcpServer]](None)
   val client = spawn(() ->
     awaitReady(life)
@@ -110,9 +108,8 @@ startAndStopOrder()
     val answer = described(http.get(baseOf(held) + "/ok"))
     life.requestStop()
     answer)
-  val ended = endedOf(
-    life.run(listening(compiled(router().get("/ok", _ -> Response.text(200, "ok"))), held))
-  )
+  val ended =
+    endedOf(life.run(listening(compiled(router().get("/ok", _ -> Response.text(200, "ok"))), held)))
   assertEq(client.join(), "200 ok")
   assertEq(
     log.all(),
@@ -122,9 +119,7 @@ startAndStopOrder()
   assertEq(life.state(), Stopped)
   assertEq(described(http.get(baseOf(held) + "/ok")), "refused")
 
-@test(
-  "a service that cannot start stops those already started, newest first, and the server never listens"
-)
+@test("a service that cannot start stops those already started, newest first, and the server never listens")
 failedStartUnwinds()
   val log = Log()
   val life = lifecycle(
@@ -147,9 +142,7 @@ failedStartUnwinds()
     "the service `broker` did not start: no route to broker",
   )
 
-@test(
-  "a failed start whose unwinding fails too reports both, and the first service failing starts nothing"
-)
+@test("a failed start whose unwinding fails too reports both, and the first service failing starts nothing")
 failedStartAndStop()
   val log = Log()
   val life = lifecycle(
@@ -163,16 +156,12 @@ failedStartAndStop()
     "the service `cache` did not start: full; and did not stop: `db` (pool busy)",
   )
   val first = Log()
-  val none = lifecycle(
-    [logged(first, "db", startFails = "down"), logged(first, "cache")],
-    signals = [],
-  )
+  val none =
+    lifecycle([logged(first, "db", startFails = "down"), logged(first, "cache")], signals = [])
   assertEq(none.run(() -> fail("never listens")).err.get, StartFailed("db", "down", []))
   assertEq(first.all(), ["start db"])
 
-@test(
-  "a service that does not stop cleanly is reported, and the services before it are still stopped"
-)
+@test("a service that does not stop cleanly is reported, and the services before it are still stopped")
 failedStopContinues()
   val log = Log()
   val life = lifecycle(
@@ -210,9 +199,7 @@ listenFails()
     other -> fail(s"expected ListenFailed, got $other")
   assertEq(life.state(), Stopped)
 
-@test(
-  "a request in flight when the stop is asked finishes before the services stop, the state draining"
-)
+@test("a request in flight when the stop is asked finishes before the services stop, the state draining")
 drainFinishesInFlight()
   val log = Log()
   val life = lifecycle([logged(log, "db")], signals = [], grace = millis(150))
@@ -256,9 +243,7 @@ deadlinePassed()
   assertEq(late.join(), "200 nap done while stopped")
   held.load().get.join()
 
-@test(
-  "the state is starting while services start, ready while serving, draining while they stop, then stopped"
-)
+@test("the state is starting while services start, ready while serving, draining while they stop, then stopped")
 stateTransitions()
   val seen = Log()
   val holder = Atomic[Option[Lifecycle]](None)
@@ -290,9 +275,7 @@ stateTransitions()
     ["starting", "ready", "draining", "stopped"],
   )
 
-@test(
-  "a stop asked for while the services start ends the start: the rest never start, and nothing listens"
-)
+@test("a stop asked for while the services start ends the start: the rest never start, and nothing listens")
 stopWhileStarting()
   val log = Log()
   val slow = service(
@@ -330,18 +313,12 @@ serverStoppedElsewhere()
   assertEq(ended, Ended(true, true, false, []))
   assertEq(log.all(), ["start db", "stop db"])
 
-@test(
-  "a second request to stop while draining forces the end, cutting the grace short; a request once stopped does nothing"
-)
+@test("a second request to stop while draining forces the end, cutting the grace short; a request once stopped does nothing")
 secondRequestForces()
   val log = Log()
   val forces = Log()
-  val life = lifecycle(
-    [logged(log, "db")],
-    signals = [],
-    grace = seconds(5),
-    onForce = recording(forces),
-  )
+  val life =
+    lifecycle([logged(log, "db")], signals = [], grace = seconds(5), onForce = recording(forces))
   val held = Atomic[Option[TcpServer]](None)
   val asker = spawn(() ->
     awaitReady(life)
@@ -361,9 +338,7 @@ secondRequestForces()
   life.requestStop()
   assertEq(forces.all(), ["forced by none status 1"])
 
-@test(
-  "SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143"
-)
+@test("SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143")
 terminateTwiceForces()
   val log = Log()
   val forces = Log()
@@ -392,11 +367,8 @@ interruptTwiceForces()
 interruptDrains()
   val log = Log()
   val forces = Log()
-  val life = lifecycle(
-    [logged(log, "db")],
-    signals = [signal.Interrupt],
-    onForce = recording(forces),
-  )
+  val life =
+    lifecycle([logged(log, "db")], signals = [signal.Interrupt], onForce = recording(forces))
   val (ended, _) = signalled(life, signal.Interrupt, false)
   assertEq(ended, Ended(true, true, false, []))
   assertEq(forces.all(), [])
@@ -452,9 +424,7 @@ val sharing: ListenOptions = ListenOptions(reusePort = true, connections = Serve
 // A table whose `/who` answers `name`.
 named(name: string) -> RouteTable = compiled(router().get("/who", _ -> Response.text(200, name)))
 
-@test(
-  "a second server binds the port of a draining one with reusePort, and answers once the first has ended"
-)
+@test("a second server binds the port of a draining one with reusePort, and answers once the first has ended")
 restartWithReusePort()
   val life = lifecycle([], signals = [])
   val first = Atomic[Option[TcpServer]](None)

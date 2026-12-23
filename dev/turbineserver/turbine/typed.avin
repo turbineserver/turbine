@@ -92,9 +92,8 @@ private plainType(name: string, moduleName: string = "") -> Option[FieldType] =
   Some(FieldType(name, moduleName, Vector.empty[FieldType](), false))
 
 // The source itself where it reads the body, none otherwise.
-private bodyOf(
-    s: Source
-) -> Vector[Source] = if s == FromBody or s == FromStream then Vector(s) else Vector.empty[Source]()
+private bodyOf(s: Source) -> Vector[Source] =
+  if s == FromBody or s == FromStream then Vector(s) else Vector.empty[Source]()
 
 // The route parameter `name` read as a `T`, or a `400` naming it.
 private pathValue[T: FromParam](r: ServerRequest, name: string) -> Result[T, StatusError] =
@@ -238,12 +237,8 @@ class QueryReader(
       if given.exists(p -> p.0 == v.fields(i).name) then return Ok(Some(i))
     Ok(None)
 
-  override duplicate(f: FieldShape) -> ParamError = Invalid(
-    "query parameter",
-    f.name,
-    "",
-    "given once",
-  )
+  override duplicate(f: FieldShape) -> ParamError =
+    Invalid("query parameter", f.name, "", "given once")
 
   field[F: ParamType](f: FieldShape) -> Result[F, ParamError]
     val text = given.find(p -> p.0 == f.name).get.1
@@ -376,17 +371,14 @@ derive RouteData for T
       r: ServerRequest,
       param: string,
   ) -> Result[T, StatusError] = T.build(FieldReader(r, 0))
-  static named() -> Vector[(string, Source)] = T.walkShape(
-    FieldCheck(T.shape.name, Vector(), Vector(), Vector())
-  ).named
+  static named() -> Vector[(string, Source)] =
+    T.walkShape(FieldCheck(T.shape.name, Vector(), Vector(), Vector())).named
   static problems() -> Vector[HandlerProblem] =
     T.walkShape(FieldCheck(T.shape.name, Vector(), Vector(), Vector())).problems
-  static bodies() -> Vector[Source] = T.walkShape(
-    FieldCheck(T.shape.name, Vector(), Vector(), Vector())
-  ).bodies
-  static parameters() -> Vector[Parameter] = T.walkShape(
-    FieldDescriber(Vector(), Vector())
-  ).parameters
+  static bodies() -> Vector[Source] =
+    T.walkShape(FieldCheck(T.shape.name, Vector(), Vector(), Vector())).bodies
+  static parameters() -> Vector[Parameter] =
+    T.walkShape(FieldDescriber(Vector(), Vector())).parameters
   static contents() -> Vector[Content] = T.walkShape(FieldDescriber(Vector(), Vector())).contents
 
 // Supplies a `RouteData` type's fields from a request, each read as its type's `Input` says;
@@ -399,15 +391,11 @@ class FieldReader(private val r: ServerRequest, private var at: int): ShapeBuild
     at += 1
     Ok(Some(at - 1))
 
-  override duplicate(f: FieldShape) -> StatusError = StatusError(
-    500,
-    s"the field `${f.name}` is read twice",
-  )
+  override duplicate(f: FieldShape) -> StatusError =
+    StatusError(500, s"the field `${f.name}` is read twice")
 
-  field[F: Input](f: FieldShape) -> Result[F, StatusError] = F.read(
-    r,
-    if f.has(Bound) then f.name else "",
-  )
+  field[F: Input](f: FieldShape) -> Result[F, StatusError] =
+    F.read(r, if f.has(Bound) then f.name else "")
 
   missing[F: Input](f: FieldShape) -> Result[F, StatusError] =
     Err(StatusError(500, s"the field `${f.name}` is not read"))
@@ -424,12 +412,8 @@ class FieldCheck(
 
   field[F: Input](f: FieldShape) -> FieldCheck
     val fromPath = F.source() == FromSegment or F.source() == FromRest
-    if f.has(Bound) and not fromPath then FieldCheck(
-      owner,
-      named,
-      problems :+ BoundNotFromPath(owner, f.name),
-      bodies,
-    )
+    if f.has(Bound) and not fromPath
+      FieldCheck(owner, named, problems :+ BoundNotFromPath(owner, f.name), bodies)
     else if f.has(Bound) then FieldCheck(owner, named :+ (f.name, F.source()), problems, bodies)
     else if fromPath then FieldCheck(
       owner,
@@ -437,12 +421,13 @@ class FieldCheck(
       problems :+ UnmarkedPathField(owner, f.name),
       bodies,
     )
-    else FieldCheck(
-      owner,
-      named ++ F.named(),
-      problems ++ F.problems(),
-      bodies ++ bodyOf(F.source()) ++ F.bodies(),
-    )
+    else
+      FieldCheck(
+        owner,
+        named ++ F.named(),
+        problems ++ F.problems(),
+        bodies ++ bodyOf(F.source()) ++ F.bodies(),
+      )
 
 // A value a typed handler may answer: the response it is, or the error it is, which the error format
 // in scope for the request renders. `answers` says which answers the type gives to a reader of
@@ -459,9 +444,8 @@ impl Reply for Response
 // `200` with the text as a plain-text body.
 impl Reply for string
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, self))
-  static answers() -> Vector[Answer] = Vector(
-    Answer(Some(200), Some(Content("text/plain; charset=utf-8")))
-  )
+  static answers() -> Vector[Answer] =
+    Vector(Answer(Some(200), Some(Content("text/plain; charset=utf-8"))))
 
 // `204` with no body.
 impl Reply for unit
@@ -526,35 +510,22 @@ impl HandlerProblem
       val noun = if binds == 1 then "parameter" else "parameters"
       s"its full pattern binds $binds $noun and its handler takes $takes from the path"
     UnreadParameter(name) -> s"its handler does not read the parameter `$name`"
-    SegmentForRest(
-      name
-    ) -> s"its handler reads `*$name` as one segment; a `*` parameter is read as `PathRest`"
-    RestForSegment(
-      name
-    ) -> s"its handler reads `:$name` as `PathRest`, which reads only a `*` parameter"
-    UnknownParameter(
-      name
-    ) -> s"its handler reads the parameter `$name`, which the route does not bind"
-    UnmarkedPathField(
-      owner,
-      field,
-    ) -> s"the field `$field` of `$owner` is read from the path but is not marked `@Bound`"
-    BoundNotFromPath(
-      owner,
-      field,
-    ) -> s"the field `$field` of `$owner` is marked `@Bound` but is not read from the path"
+    SegmentForRest(name) ->
+      s"its handler reads `*$name` as one segment; a `*` parameter is read as `PathRest`"
+    RestForSegment(name) ->
+      s"its handler reads `:$name` as `PathRest`, which reads only a `*` parameter"
+    UnknownParameter(name) ->
+      s"its handler reads the parameter `$name`, which the route does not bind"
+    UnmarkedPathField(owner, field) ->
+      s"the field `$field` of `$owner` is read from the path but is not marked `@Bound`"
+    BoundNotFromPath(owner, field) ->
+      s"the field `$field` of `$owner` is marked `@Bound` but is not read from the path"
     BufferedAndStreamed -> "its handler reads the body both whole and as it arrives"
     StreamedTwice(count) -> s"its handler reads the body as it arrives in $count inputs"
-    NotAHeaderName(
-      owner,
-      field,
-      header,
-    ) -> s"the field `$field` of `$owner` reads `$header`, which is not a header name"
-    HeaderOfTheServer(
-      owner,
-      field,
-      header,
-    ) -> s"the field `$field` of `$owner` reads the header `$header`, which frames the message or manages the connection and is the server's"
+    NotAHeaderName(owner, field, header) ->
+      s"the field `$field` of `$owner` reads `$header`, which is not a header name"
+    HeaderOfTheServer(owner, field, header) ->
+      s"the field `$field` of `$owner` reads the header `$header`, which frames the message or manages the connection and is the server's"
 
 impl Display for HandlerProblem
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
@@ -620,12 +591,8 @@ private slots(own: string, full: string, sources: Vector[Source]) -> Vector[stri
     else out.addOne("")
   out.toVector
 
-private reads1[A: Input]() -> Reads = Reads(
-  Vector(A.source()),
-  A.named(),
-  A.problems(),
-  bodyOf(A.source()) ++ A.bodies(),
-)
+private reads1[A: Input]() -> Reads =
+  Reads(Vector(A.source()), A.named(), A.problems(), bodyOf(A.source()) ++ A.bodies())
 
 private typed[O: Reply](@sendable h: () -> O) -> Typed =
   Typed(
@@ -691,9 +658,8 @@ private misfit(own: string, full: string, reads: Reads) -> Option[HandlerProblem
     Err(_) -> return None
   val fullNames = fullSegs.flatMap(s -> boundName(s).toVector)
   val positional = reads.sources.filter(isPositional)
-  if positional.length > fullSegs.length then return Some(
-    TooManyPathInputs(fullSegs.length, positional.length)
-  )
+  if positional.length > fullSegs.length
+    return Some(TooManyPathInputs(fullSegs.length, positional.length))
   val at = standing(ownSegs, fullSegs, positional.length)
   for (s, i) in positional.zipWithIndex
     val name = boundName(at(i)).getOrElse("")

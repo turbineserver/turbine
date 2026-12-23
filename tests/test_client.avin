@@ -83,26 +83,20 @@ builder()
 
 @test("a body replaces the request's `Content-Type` rather than adding a second")
 oneContentType()
-  val client = TestClient(
-    compiled(
-      router().post(
-        "/n",
-        r -> Response.text(
-          200,
-          s"${r.headers.filter(h -> h.0.equalsIgnoreCase("Content-Type")).length}",
-        ),
-      )
-    )
-  )
+  val client = TestClient(compiled(router().post(
+    "/n",
+    r -> Response.text(
+      200,
+      s"${r.headers.filter(h -> h.0.equalsIgnoreCase("Content-Type")).length}",
+    ),
+  )))
   assertEq(
     client.request("POST", "/n").header("content-type", "text/plain").json("1").send().text,
     "1",
   )
   assertEq(client.request("POST", "/n").json("1").body("x", "text/csv").send().text, "1")
 
-@test(
-  "an in-process request comes from 127.0.0.1 with a `Host` and a `Content-Length`, as a served one does"
-)
+@test("an in-process request comes from 127.0.0.1 with a `Host` and a `Content-Length`, as a served one does")
 asServed()
   val client = TestClient(compiled(echoes))
   assertEq(client.get("/remote").text, "127.0.0.1")
@@ -133,16 +127,12 @@ servedRemote()
   defer served.close()
   _ = served.request("GET", "/remote").remote("10.0.0.1").send()
 
-@test(
-  "typed input that does not read and the table's 404 and 405 are rendered by the error format in scope"
-)
+@test("typed input that does not read and the table's 404 and 405 are rendered by the error format in scope")
 errorFormats()
-  val table = compiled(
-    router().errorFormat(oneLine).get(
-      "/users/:id",
-      (id: long) -> s"user $id",
-    ).get("/maybe", () -> None[string])
-  )
+  val table = compiled(router().errorFormat(oneLine).get(
+    "/users/:id",
+    (id: long) -> s"user $id",
+  ).get("/maybe", () -> None[string]))
   for client in [TestClient(table), TestClient.served(table)]
     defer client.close()
     assertEq(said(client.get("/users/7")), "200 user 7")
@@ -162,9 +152,10 @@ trapping()
   val marked: Middleware = next -> r ->
     r.onFailed((_, response) -> response.withHeader("X-Observed", "yes"))
     next(r)
-  val client = TestClient.served(
-    compiled(router().use(marked).errorFormat(oneLine).get("/boom", _ -> fail("a secret")))
-  )
+  val client = TestClient.served(compiled(router().use(marked).errorFormat(oneLine).get(
+    "/boom",
+    _ -> fail("a secret"),
+  )))
   defer client.close()
   val r = client.get("/boom")
   assertEq(said(r), "500 fmt 500")
@@ -186,9 +177,7 @@ counting(w: BodyWriter)
   for i in 0..<3
     _ = w.write(s"${i + 1} ")
 
-@test(
-  "a served client streams a route's request body past the buffered limit, and reads a streamed response"
-)
+@test("a served client streams a route's request body past the buffered limit, and reads a streamed response")
 streamedServed()
   val client = TestClient.served(compiled(streamedRoutes), maxBodyBytes = 16)
   defer client.close()
@@ -274,12 +263,10 @@ noCookies()
 
 @test("a redirect is answered as it is, not followed")
 redirects()
-  val table = compiled(
-    router().get(
-      "/old",
-      _ -> Response.empty(302).withHeader("Location", "/new"),
-    ).get("/new", _ -> Response.text(200, "new"))
-  )
+  val table = compiled(router().get(
+    "/old",
+    _ -> Response.empty(302).withHeader("Location", "/new"),
+  ).get("/new", _ -> Response.text(200, "new")))
   for client in [TestClient(table), TestClient.served(table)]
     defer client.close()
     val r = client.get("/old")
@@ -287,12 +274,10 @@ redirects()
 
 @test("an error a handler answers as a value reaches the client with its headers")
 signalled()
-  val table = compiled(
-    router().errorFormat(oneLine).get(
-      "/slow",
-      () -> Err[string, StatusError](StatusError(429, "slow down").withHeader("Retry-After", "30")),
-    )
-  )
+  val table = compiled(router().errorFormat(oneLine).get(
+    "/slow",
+    () -> Err[string, StatusError](StatusError(429, "slow down").withHeader("Retry-After", "30")),
+  ))
   for client in [TestClient(table), TestClient.served(table)]
     defer client.close()
     val r = client.get("/slow")

@@ -16,17 +16,13 @@ import dev.turbineserver.turbine.{
 data PathUserId(n: long) derives PathParam
 
 impl FromParam for PathUserId
-  static parse(text: string) -> Option[PathUserId] = text.toLongOption.filter(n -> n >= 1).map(
-    n -> PathUserId(n)
-  )
+  static parse(text: string) -> Option[PathUserId] =
+    text.toLongOption.filter(n -> n >= 1).map(n -> PathUserId(n))
   static kind() -> string = "a user's number"
 
 impl ParamType for PathUserId
-  static paramSchema() -> ParamSchema = ParamSchema(
-    IntegerValue(minimum = Some(1)),
-    "int64",
-    "A user",
-  )
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user")
 
 // An order, one of two texts.
 data PathSort derives PathParam
@@ -118,14 +114,10 @@ pathParamNoSchema()
   )
 
 // Posts of a user, the user bound by whatever prefix the router is mounted under.
-private val pathUserPosts = router().get(
-  "/:post",
-  (u: PathUserId, post: long) -> s"user ${u.n} post $post",
-)
+private val pathUserPosts =
+  router().get("/:post", (u: PathUserId, post: long) -> s"user ${u.n} post $post")
 
-@test(
-  "a prefix parameter is read as a `PathParam`, and answered 400 naming it where it does not read"
-)
+@test("a prefix parameter is read as a `PathParam`, and answered 400 naming it where it does not read")
 pathParamPrefix()
   val r = router().mount("/users/:user/posts", pathUserPosts)
   val table = compiled(r)

@@ -89,9 +89,8 @@ class Resource[T: Sendable] private (
   // wrong. A handler that traps is answered `500`.
   get() -> T = held.load() match
     Some(value) -> value
-    None -> fail(
-      s"the resource `$label` is not open: it is opened when its lifecycle starts and closed when it stops"
-    )
+    None ->
+      fail(s"the resource `$label` is not open: it is opened when its lifecycle starts and closed when it stops")
 
   // The value where it is open, or `None`: for code that may run before the lifecycle starts or after
   // it stops.
@@ -147,20 +146,18 @@ data LifecycleError
 
 impl Error for LifecycleError
   message -> string = self match
-    StartFailed(
-      service,
-      reason,
-      failures,
-    ) -> s"the service `$service` did not start: $reason${stopped(failures)}"
-    ListenFailed(
-      error,
-      failures,
-    ) -> s"the server did not listen: ${error.message}${stopped(failures)}"
+    StartFailed(service, reason, failures) ->
+      s"the service `$service` did not start: $reason${stopped(failures)}"
+    ListenFailed(error, failures) ->
+      s"the server did not listen: ${error.message}${stopped(failures)}"
     SignalRefused(sig, error) -> s"the signal $sig cannot be watched: ${error.message}"
 
 // The services that did not stop cleanly, as a clause after a message, or nothing.
 private stopped(failures: Vector[StopFailure]) -> string =
-  if failures.isEmpty then "" else s"; and did not stop: ${failures.map(f -> s"`${f.service}` (${f.reason})").mkString(", ")}"
+  if failures.isEmpty
+    ""
+  else
+    s"; and did not stop: ${failures.map(f -> s"`${f.service}` (${f.reason})").mkString(", ")}"
 
 // How often the lifecycle looks for a request to stop, a signal and a forced end: the most it answers
 // one late.

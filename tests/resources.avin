@@ -70,9 +70,7 @@ resourcesInOrder()
   )
   assert(not db.isOpen() and not cache.isOpen())
 
-@test(
-  "a failed open closes the resources and services opened before it, newest first, and the server never listens"
-)
+@test("a failed open closes the resources and services opened before it, newest first, and the server never listens")
 failedOpenUnwinds()
   val log = Log()
   val db = pooled(log, "db")
@@ -110,9 +108,8 @@ failedCloseContinues()
 concurrentGets()
   val log = Log()
   val db = pooled(log, "db")
-  val table = compiled(
-    router().get("/q/:n", req -> Response.text(200, db.get().query(req.param("n"))))
-  )
+  val table =
+    compiled(router().get("/q/:n", req -> Response.text(200, db.get().query(req.param("n")))))
   val life = lifecycle([db], signals = [])
   val port = Atomic(0)
   val client = spawn(() ->
@@ -132,9 +129,7 @@ concurrentGets()
   assertEq(client.join(), Vector.tabulate(16, i -> s"$i from mem://db"))
   assertEq(log.all(), ["open db", "close db"])
 
-@test(
-  "get() traps before the lifecycle starts and after it stops, answered 500 in a handler; current() is None then"
-)
+@test("get() traps before the lifecycle starts and after it stops, answered 500 in a handler; current() is None then")
 getOutsideTheWindow()
   val log = Log()
   val db = pooled(log, "db")
@@ -200,10 +195,8 @@ resourceListedTwice()
   val db = pooled(log, "db")
   val life = lifecycle([db, db], signals = [])
   life.run(() -> compiled(router()).serve("127.0.0.1", 0)) match
-    Err(StartFailed(name, reason, _)) -> assertEq(
-      s"$name: $reason",
-      "db: the resource `db` is open already",
-    )
+    Err(StartFailed(name, reason, _)) ->
+      assertEq(s"$name: $reason", "db: the resource `db` is open already")
     other -> fail(s"expected the second open to fail, got $other")
   assertEq(log.all(), ["open db", "close db"])
   assert(not db.isOpen())

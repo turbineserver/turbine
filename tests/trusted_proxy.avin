@@ -20,9 +20,8 @@ import dev.turbineserver.turbine.{
 
 // What a handler saw: remote, scheme, host, the peer, and which forwarding headers it still has.
 proxySeen(r: ServerRequest) -> string
-  val kept = r.headers.filter(
-    h -> h.0.startsWith("X-Forwarded-") or h.0 == "Forwarded"
-  ).map(h -> h.0)
+  val kept =
+    r.headers.filter(h -> h.0.startsWith("X-Forwarded-") or h.0 == "Forwarded").map(h -> h.0)
   val peer = r.forwarding.map(f -> f.peer).getOrElse("-")
   s"remote=${r.remote.getOrElse("-")} scheme=${r.scheme.getOrElse("-")} host=${r.host.getOrElse("-")} peer=$peer kept=$kept"
 
@@ -247,9 +246,7 @@ proxySchemeAndHost()
     s"remote=203.0.113.9 scheme=https host=- peer=10.0.0.5 $all",
   )
 
-@test(
-  "a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes"
-)
+@test("a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes")
 proxyHostForms()
   val hostOnly = "peer=10.0.0.5 kept=[X-Forwarded-Host]"
   assertEq(
@@ -293,9 +290,7 @@ proxyMalformedDropsSchemeAndHost()
 // The client, scheme and host `from` reports behind a trusted peer for a `Forwarded` of `v`.
 forwardedOf(v: string) -> string = from("10.0.0.5", [("Forwarded", v)])
 
-@test(
-  "`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines"
-)
+@test("`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines")
 proxyForwarded()
   val kept = "peer=10.0.0.5 kept=[Forwarded]"
   assertEq(
@@ -478,9 +473,7 @@ proxyForwardingValue()
   val request = ServerRequest("GET", "/", xff("2001:db8::1"), remote = Some("10.0.0.5"))
   assertEq(proxyTrust.middleware(resolved)(request).text, "Some(10.0.0.5 2001:db8::1 None None)")
 
-@test(
-  "two middlewares in a row: the inner sees the client as its peer, untrusted, and keeps the outer's forwarding"
-)
+@test("two middlewares in a row: the inner sees the client as its peer, untrusted, and keeps the outer's forwarding")
 proxyTwice()
   val twice = proxyTrust.middleware(proxyTrust.middleware(proxySeenHandler))
   val request = ServerRequest("GET", "/", xff("203.0.113.9, 10.0.0.4"), remote = Some("10.0.0.5"))
@@ -650,9 +643,7 @@ proxyTableAnswers(table: RouteTable)
     "405 198.51.100.7 GET, HEAD Method Not Allowed",
   )
 
-@test(
-  "at the root of a block-form table: trusted and untrusted peers, spoofed chains, IPv4 and IPv6, the 404 and 405"
-)
+@test("at the root of a block-form table: trusted and untrusted peers, spoofed chains, IPv4 and IPv6, the 404 and 405")
 proxyBlockTable()
   proxyTableAnswers(compiled(proxyBlockApp))
 
@@ -681,16 +672,14 @@ gzippedRequest() -> ServerRequest =
 
 @test("the trusted-proxy middleware outside one setting a body decoding: the body is decoded")
 proxyBeforeDecoding()
-  val table = compiled(
-    router().use(trustedProxies(["10.0.0.0/8"]), gunzipping).post("/body", readWhole)
-  )
+  val table =
+    compiled(router().use(trustedProxies(["10.0.0.0/8"]), gunzipping).post("/body", readWhole))
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
 
 @test("a body decoding set outside the trusted-proxy middleware survives it")
 proxyAfterDecoding()
-  val table = compiled(
-    router().use(gunzipping, trustedProxies(["10.0.0.0/8"])).post("/body", readWhole)
-  )
+  val table =
+    compiled(router().use(gunzipping, trustedProxies(["10.0.0.0/8"])).post("/body", readWhole))
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
 
 // Sends `text` on a connection of its own and answers the body of all the server sends back.
@@ -737,9 +726,7 @@ chunked(target: string, body: string) -> string =
   val size = body.byteLength.toRadix(16)
   s"POST $target HTTP/1.1\r\nHost: t\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n$size\r\n$body\r\n0\r\n\r\n"
 
-@test(
-  "served with streamed bodies: the request handed on keeps its body unread, trusted or stripped"
-)
+@test("served with streamed bodies: the request handed on keeps its body unread, trusted or stripped")
 proxyStreamed()
   val app = router
     scope("/trusted")
@@ -773,16 +760,14 @@ proxyStreamed()
     "remote 127.0.0.1, peer -, xff -, streamed false, read 3",
   )
   buffered.stop()
-  val server = proxyOk(
-    http.serve(
-      "127.0.0.1",
-      0,
-      table.handle,
-      maxBodyBytes = 16,
-      date = false,
-      streamsBody = _ -> true,
-    )
-  )
+  val server = proxyOk(http.serve(
+    "127.0.0.1",
+    0,
+    table.handle,
+    maxBodyBytes = 16,
+    date = false,
+    streamsBody = _ -> true,
+  ))
   defer server.stop()
   val body = "x".repeat(100)
   val trusted = "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed true, read 100"

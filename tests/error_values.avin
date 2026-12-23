@@ -30,9 +30,9 @@ val carried: ErrorFormat = (e, _) -> Response.text(
 )
 
 // An error carrying both values, with a header given between them.
-val refused: StatusError = StatusError(422, "not valid").withValue(
-  Why("/problems/form")
-).withHeader("X-Form", "f")
+val refused: StatusError = StatusError(
+  422, "not valid"
+).withValue(Why("/problems/form")).withHeader("X-Form", "f")
   .withValue(BadFields(["name", "age"]))
 
 refuse() -> Result[string, StatusError] = Err(refused)
@@ -97,9 +97,7 @@ headersAndValues()
     assertEq(e.value[Why](), Some(Why("/a")))
   assertEq(before, after)
 
-@test(
-  "values reach the format from a handler's `Err`, `?`, a lone error, a raw handler and a middleware"
-)
+@test("values reach the format from a handler's `Err`, `?`, a lone error, a raw handler and a middleware")
 everyPath()
   val table = compiled(refusals().errorFormat(carried))
   assertRefusals(TestClient(table), "")
@@ -109,9 +107,8 @@ everyPath()
 
 @test("values reach the format of the router an error's router is mounted in, or its own")
 mountedPaths()
-  val inherited = compiled(
-    router().errorFormat(carried).mount("/a", router().mount("/b", refusals()))
-  )
+  val inherited =
+    compiled(router().errorFormat(carried).mount("/a", router().mount("/b", refusals())))
   assertRefusals(TestClient(inherited), "/a/b")
   val served = TestClient.served(inherited)
   defer served.close()
@@ -130,9 +127,8 @@ plainIgnores()
   assertEq(plainErrors(refused, None).text, "not valid\n")
   assertEq(plainErrors(StatusError(404).withValue(Why("/a")), None).text, "Not Found\n")
   val table = compiled(refusals())
-  val bare = compiled(
-    router().get("/err", () -> StatusError(422, "not valid").withHeader("X-Form", "f"))
-  )
+  val bare =
+    compiled(router().get("/err", () -> StatusError(422, "not valid").withHeader("X-Form", "f")))
   assertEq(TestClient(table).get("/err").text, "not valid\n")
   assertEq(TestClient(table).get("/err").headers, TestClient(bare).get("/err").headers)
 
@@ -146,12 +142,10 @@ trappingReply() -> string = fail("trapped")
 
 @test("the errors turbine makes itself carry no values")
 ownErrorsCarryNone()
-  val table = compiled(
-    router().errorFormat(carried).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
-      "/trap",
-      () -> trappingReply(),
-    )
-  )
+  val table = compiled(router().errorFormat(carried).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
+    "/trap",
+    () -> trappingReply(),
+  ))
   val client = TestClient.served(table)
   defer client.close()
   for (target, status) in [("/nothing", 404), ("/users/x", 400), ("/maybe", 404), ("/trap", 500)]

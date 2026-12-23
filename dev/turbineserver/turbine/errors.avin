@@ -98,14 +98,16 @@ impl Hash for StatusError
 
 // The call that makes the error, without its values: `StatusError(404, "no user 7", [])`.
 impl Debug for StatusError
-  debug(out: Writer, spec: FormatSpec) = out.writeField(
-    f"StatusError($status, $detail%?, $headers%?)",
-    spec,
-  )
+  debug(out: Writer, spec: FormatSpec) =
+    out.writeField(f"StatusError($status, $detail%?, $headers%?)", spec)
 
 impl Error for StatusError
   // The status and its reason phrase, then the detail where there is one: `404 Not Found: no user 7`.
-  message -> string = if detail.isEmpty then s"$status ${reasonPhrase(status)}" else s"$status ${reasonPhrase(status)}: $detail"
+  message -> string =
+    if detail.isEmpty
+      s"$status ${reasonPhrase(status)}"
+    else
+      s"$status ${reasonPhrase(status)}: $detail"
 
 impl Display for StatusError
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)
@@ -118,10 +120,8 @@ impl From[ParamError] for StatusError
 // A form that cannot be read is the error the engine answers it with, `415`, `413` or `400`, with its
 // message for the detail.
 impl From[FormError] for StatusError
-  static from(value: FormError) -> StatusError = StatusError(
-    value.toResponse().status,
-    value.message,
-  )
+  static from(value: FormError) -> StatusError =
+    StatusError(value.toResponse().status, value.message)
 
 // What renders an error: given the error and the request it answers, it answers the headers and the
 // body to send. The request is `None` for an answer the server makes before it has one to give, a

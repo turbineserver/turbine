@@ -59,9 +59,8 @@ val readmeTraced: Middleware = h -> r -> h(r).withHeader("X-Traced", "yes")
 
 readmeForbidden() -> Response = Response.text(403, "admins only")
 
-val readmeRequireAdmin: Middleware = h -> r -> if r.header(
-  "X-Admin"
-) == Some("yes") then h(r) else readmeForbidden()
+val readmeRequireAdmin: Middleware =
+  h -> r -> if r.header("X-Admin") == Some("yes") then h(r) else readmeForbidden()
 
 readmeStats(r: ServerRequest) -> Response = Response.text(200, "stats")
 
@@ -96,9 +95,7 @@ readmeUnmatchedAnswers(table: RouteTable)
   val wrongMethod = table.handle(ServerRequest("POST", "/", [("X-Admin", "yes")]))
   assertEq(s"${wrongMethod.status} ${wrongMethod.header("X-Traced")}", "405 Some(yes)")
 
-@test(
-  "the README's middleware covers unmatched requests: `/nothing` and `/admin/nothing`, in both forms"
-)
+@test("the README's middleware covers unmatched requests: `/nothing` and `/admin/nothing`, in both forms")
 readmeMiddlewareUnmatched()
   val app = router
     use(readmeTraced)
@@ -147,9 +144,8 @@ val readmeProxied = router
     ),
   )
 
-val readmeProxiedBuilt = router().use(
-  trustedProxies(["10.0.0.0/8", "fd00::/8"])
-).get("/whoami", readmeWhoami)
+val readmeProxiedBuilt =
+  router().use(trustedProxies(["10.0.0.0/8", "fd00::/8"])).get("/whoami", readmeWhoami)
 
 // The README's claims about the reverse-proxy example, against `table`.
 readmeProxyAnswers(table: RouteTable)
@@ -177,9 +173,7 @@ readmeProxyAnswers(table: RouteTable)
     404,
   )
 
-@test(
-  "the README's reverse-proxy example: the client read from a trusted proxy, nothing from anyone else"
-)
+@test("the README's reverse-proxy example: the client read from a trusted proxy, nothing from anyone else")
 readmeProxy()
   readmeProxyAnswers(readmeProxied.compile().ok.get)
 

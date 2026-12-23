@@ -34,9 +34,8 @@ private described(r: Router) -> Vector[string]
 
 data Traced(requestId: string, limit: int = 10, tenant: Option[string]) derives Headers
 
-private val traced: RouteTable = compiled(
-  router().get("/", (t: Traced) -> s"${t.requestId} ${t.limit} ${t.tenant}")
-)
+private val traced: RouteTable =
+  compiled(router().get("/", (t: Traced) -> s"${t.requestId} ${t.limit} ${t.tenant}"))
 
 @test("a required header is read; a request without it is a 400 naming it in lower case")
 requiredHeader()
@@ -92,16 +91,12 @@ data Spelled(
     @HeaderName("X-B3-TraceId") trace: string = "-",
 ) derives Headers
 
-@test(
-  "a field reads the header its name spells, a hyphen before each word, or the one `@HeaderName` names"
-)
+@test("a field reads the header its name spells, a hyphen before each word, or the one `@HeaderName` names")
 spelledNames()
-  val table = compiled(
-    router().get(
-      "/",
-      (s: Spelled) -> s"${s.xRequestID} ${s.contentMD5} ${s.dnt} ${s.x2Factor} ${s.trace}",
-    )
-  )
+  val table = compiled(router().get(
+    "/",
+    (s: Spelled) -> s"${s.xRequestID} ${s.contentMD5} ${s.dnt} ${s.x2Factor} ${s.trace}",
+  ))
   assertEq(
     heard(
       table,
@@ -131,9 +126,8 @@ impl Missable for Priority
   static whenMissing -> Option[Priority] = Some(Priority(3))
 
 impl FromParam for Priority
-  static parse(text: string) -> Option[Priority] = text.toIntOption.filter(n -> 0 <= n <= 7).map(
-    n -> Priority(n)
-  )
+  static parse(text: string) -> Option[Priority] =
+    text.toIntOption.filter(n -> 0 <= n <= 7).map(n -> Priority(n))
   static kind() -> string = "a priority from 0 to 7"
 
 impl ParamType for Priority
@@ -142,9 +136,7 @@ impl ParamType for Priority
 
 data Prioritized(priority: Priority) derives Headers
 
-@test(
-  "a header of a type with a value for its absence takes it, and the type's kind names a bad one"
-)
+@test("a header of a type with a value for its absence takes it, and the type's kind names a bad one")
 missableHeader()
   val table = compiled(router().get("/", (p: Prioritized) -> s"${p.priority.level}"))
   assertEq(heard(table, []), "200 3")
@@ -201,13 +193,10 @@ data Hosted(
     contentType: Option[string],
 ) derives Headers
 
-@test(
-  "headers the server reads but does not keep, `Host` and `Content-Type` among them, may be read"
-)
+@test("headers the server reads but does not keep, `Host` and `Content-Type` among them, may be read")
 sharedHeaders()
-  val table = compiled(
-    router().get("/", (h: Hosted) -> s"${h.host} ${h.authorization} ${h.contentType}")
-  )
+  val table =
+    compiled(router().get("/", (h: Hosted) -> s"${h.host} ${h.authorization} ${h.contentType}"))
   assertEq(
     heard(table, [("Host", "api.example"), ("Authorization", "Bearer t"), ("Content-Type", "a/b")]),
     "200 api.example Some(Bearer t) Some(a/b)",
@@ -221,9 +210,7 @@ data Paged(page: int = 1) derives Query
 
 data Keyed(@Describe("The caller's key") apiKey: string, page: int = 0) derives Headers
 
-@test(
-  "a headers type's fields are described as header parameters after the path's, in reading order"
-)
+@test("a headers type's fields are described as header parameters after the path's, in reading order")
 describedHeaders()
   val r = router().get("/users/:id", (id: long, p: Paged, k: Keyed) -> "x")
   assertEq(
@@ -251,9 +238,7 @@ describedHeaders()
 
 data KeyedWide(apiKey: Option[long]) derives Headers
 
-@test(
-  "a header read twice is listed once, with each type, required where either reading requires it"
-)
+@test("a header read twice is listed once, with each type, required where either reading requires it")
 describedHeaderTwice()
   assertEq(
     described(router().get("/", (a: Keyed, b: KeyedWide) -> "x")),

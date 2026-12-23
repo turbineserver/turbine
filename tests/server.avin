@@ -5,9 +5,7 @@ import avin.net.http
 import avin.net.http.Response
 import dev.turbineserver.turbine.router
 
-@test(
-  "the engine serves a compiled table: a match, its parameters and middleware, 404, 405 and HEAD"
-)
+@test("the engine serves a compiled table: a match, its parameters and middleware, 404, 405 and HEAD")
 servesTable()
   val users = router().get("/:id", say("user")).get("/me", say("me")).delete("/:id", say("gone"))
   val api = router().use(tag("api")).mount("/users", users)

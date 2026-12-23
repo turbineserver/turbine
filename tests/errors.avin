@@ -169,10 +169,8 @@ badPrefixSegments()
 
 @test("a bad prefix inside a mounted router names where it is mounted, and leaves its routes out")
 badPrefixNested()
-  val r = router().mount(
-    "/api",
-    router().mount("v1", router().get("/a", say("a")).get("/a", say("b"))),
-  )
+  val r =
+    router().mount("/api", router().mount("v1", router().get("/a", say("a")).get("/a", say("b"))))
   assertEq(problems(r), Vector(BadPrefix("/api", "v1", NoLeadingSlash)))
   assertEq(
     problems(r).map(p -> p.message),

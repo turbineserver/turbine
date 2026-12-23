@@ -12,9 +12,8 @@ import dev.turbineserver.turbine.{get, lifecycle, resource, Resource, router, Ro
 class ShopPool(val url: string): Sendable
   private val closed = Atomic(false)
 
-  query(sql: string) -> string = if closed.load() then fail(
-    "the pool is closed"
-  ) else s"the rows of $sql"
+  query(sql: string) -> string =
+    if closed.load() then fail("the pool is closed") else s"the rows of $sql"
 
   close() = closed.store(true)
 

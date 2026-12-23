@@ -97,9 +97,7 @@ describedPrefixes()
     Vector("path org:, path id: long", "path org: string, path id: long", "path org:, path id:"),
   )
 
-@test(
-  "parameters of prefixes at every depth are listed in the full pattern's order, under each mount"
-)
+@test("parameters of prefixes at every depth are listed in the full pattern's order, under each mount")
 describedNestedPrefixes()
   val inner = router().mount("/in/:org", describedMembers)
   val r = router().mount("/x/:a", inner).mount("/y", inner)
@@ -127,9 +125,8 @@ describedHosts()
 data DescribedLevel(n: int)
 
 impl FromParam for DescribedLevel
-  static parse(text: string) -> Option[DescribedLevel] = text.toIntOption.map(
-    n -> DescribedLevel(n)
-  )
+  static parse(text: string) -> Option[DescribedLevel] =
+    text.toIntOption.map(n -> DescribedLevel(n))
   static kind() -> string = "a level"
 
 impl ParamType for DescribedLevel
@@ -146,9 +143,7 @@ describedQuery()
   val r = router().get("/search/:area", (s: DescribedSearch, area: string) -> "x")
   assertEq(
     allParameters(r),
-    Vector(
-      "path area: string, query term: string, query limit?: int, query level: DescribedLevel, query exact?: bool"
-    ),
+    Vector("path area: string, query term: string, query limit?: int, query level: DescribedLevel, query exact?: bool"),
   )
   assertEq(only(r).parameters(3).types(0).moduleName, "tests")
 
@@ -165,9 +160,7 @@ describedNestedQuery()
   val r = router().get("/:org/:kind", (kind: string, l: DescribedListing) -> "x")
   assertEq(
     allParameters(r),
-    Vector(
-      "path org: string, path kind:, query page?: int, query limit: int, query term: string, query level: DescribedLevel, query exact?: bool"
-    ),
+    Vector("path org: string, path kind:, query page?: int, query limit: int, query term: string, query level: DescribedLevel, query exact?: bool"),
   )
 
 data DescribedText(@Bound id: string) derives RouteData
@@ -233,9 +226,7 @@ impl Input for DescribedSlug
 
 data DescribedOwn(@Bound id: DescribedId, @Bound slug: DescribedSlug) derives RouteData
 
-@test(
-  "a program's own path input says its type, and one that does not is untyped, or its field's type"
-)
+@test("a program's own path input says its type, and one that does not is untyped, or its field's type")
 describedOwnInputs()
   assertEq(
     allParameters(router().get("/:id/:slug", (id: DescribedId, slug: DescribedSlug) -> "x")),
@@ -246,9 +237,7 @@ describedOwnInputs()
     Vector("path id: long, path slug: DescribedSlug"),
   )
 
-@test(
-  "a raw handler says its pattern's parameters alone and has no signature, unlike a typed one that reads nothing"
-)
+@test("a raw handler says its pattern's parameters alone and has no signature, unlike a typed one that reads nothing")
 describedRaw()
   val raw = only(router().get("/a/:id/*rest", r -> Response.text(200, "x")))
   assertEq(parametersOf(raw), "path id:, rest rest:")
@@ -274,9 +263,7 @@ impl Input for DescribedSilent
 
 data DescribedUpload(@Bound id: long, body: BodyStream) derives RouteData
 
-@test(
-  "a body is said to be read whole or as it arrives, and not to be read where no input reads it"
-)
+@test("a body is said to be read whole or as it arrives, and not to be read where no input reads it")
 describedBodies()
   assertEq(
     bodyRead(router().post("/", (b: DescribedSilent) -> "x")),
@@ -357,10 +344,8 @@ derive Formed for T
 
 class FormFields(private val forms: Forms, val told: Vector[string]): ShapeTypeVisitor
   override variant(v: VariantShape) -> FormFields = self
-  field[F: Formed](f: FieldShape) -> FormFields = FormFields(
-    forms,
-    told :+ s"${f.name}:${F.form(forms)}",
-  )
+  field[F: Formed](f: FieldShape) -> FormFields =
+    FormFields(forms, told :+ s"${f.name}:${F.form(forms)}")
 
 // What a `Content` carries: the form of its type and those it reaches.
 data FormSchema(root: string, types: Vector[(string, string)])
@@ -409,9 +394,7 @@ private val commentForm = FormSchema(
   ),
 )
 
-@test(
-  "a body's and a reply's schema reach a reader that knows its type, a type that holds itself included"
-)
+@test("a body's and a reply's schema reach a reader that knows its type, a type that holds itself included")
 describedSchemas()
   val r = router().post("/", (c: FormBody[FormComment]) -> FormBody(c.value.author))
   val read = bodyRead(r).get
@@ -454,9 +437,7 @@ impl Input for DescribedCounted
     describedAsked.add(1)
     Vector(Content("text/plain"))
 
-@test(
-  "a type is asked what it says only when a reader asks, not when its route is declared, compiled or served"
-)
+@test("a type is asked what it says only when a reader asks, not when its route is declared, compiled or served")
 describedLazily()
   val r = router().post("/", (c: DescribedCounted) -> c.text)
   val table = compiled(r)
@@ -466,9 +447,7 @@ describedLazily()
   assertEq(e.signature.get.body.get.contents.length, 1)
   assertEq(describedAsked.load(), 1)
 
-@test(
-  "a content's value is found by its exact type, replaced by another of it, and takes part in equality"
-)
+@test("a content's value is found by its exact type, replaced by another of it, and takes part in equality")
 describedContentValues()
   val bare = Content("text/plain")
   val one = bare.withValue(FormSchema("a", Vector())).withValue(3)
@@ -483,18 +462,13 @@ describedContentValues()
   assert(bare != Content("text/html"))
   assertEq(f"$one%?", "Content(\"text/plain\")")
 
-private summaries(r: Router) -> Vector[string] = r.endpoints().map(
-  e -> e.about.map(a -> a.summary).getOrElse("-")
-)
+private summaries(r: Router) -> Vector[string] =
+  r.endpoints().map(e -> e.about.map(a -> a.summary).getOrElse("-"))
 
 @test("a route's text is given back as attached: none, a summary, or every part of an `About`")
 describedAbout()
-  val full = About(
-    "One user",
-    "The user of that id.",
-    tags = ["users", "people"],
-    name = "findUser",
-  )
+  val full =
+    About("One user", "The user of that id.", tags = ["users", "people"], name = "findUser")
   val r = router()
     .get("/a", () -> "x")
     .get("/b", () -> "x", about = "Say x")
@@ -647,9 +621,7 @@ describedFormsAgree()
 
 data DescribedUnfit(id: long, @Bound page: DescribedPage) derives RouteData
 
-@test(
-  "a route its handler does not fit still describes its pattern's parameters, and no others of the path"
-)
+@test("a route its handler does not fit still describes its pattern's parameters, and no others of the path")
 describedMisfits()
   val r = router()
     .get("/:a", (a: int, b: int) -> "x")

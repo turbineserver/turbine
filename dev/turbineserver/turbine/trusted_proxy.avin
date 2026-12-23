@@ -128,14 +128,12 @@ class TrustedProxies(
           i -= 1
           seen += 1
     val hops = if inBlocks(client) then seen else seen - 1
-    Some(
-      Forwarding(
-        render(peer),
-        render(client),
-        schemeOf(pick(protos, hops)),
-        hostOf(pick(hosts, hops)),
-      )
-    )
+    Some(Forwarding(
+      render(peer),
+      render(client),
+      schemeOf(pick(protos, hops)),
+      hostOf(pick(hosts, hops)),
+    ))
 
 // `request` without the headers a proxy would have written.
 private stripped(request: ServerRequest) -> ServerRequest = request
@@ -173,9 +171,7 @@ private hostOf(text: string) -> Option[string] =
     val inside = lower.slice(1, close)
     val rest = lower.slice(close + 1, lower.byteLength)
     val ok = parseV6(inside).isDefined
-      and (
-        rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength)))
-      )
+      and (rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength))))
     return if ok then Some(lower) else None
   val colon = lower.lastIndexOf(":")
   val name = if colon < 0 then lower else lower.slice(0, colon)
@@ -301,9 +297,8 @@ private parseNode(text: string) -> Option[Vector[int]]
     val close = t.indexOf("]")
     if close < 0 then return None
     val rest = t.slice(close + 1, t.byteLength)
-    if not (
-      rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength)))
-    ) then return None
+    if not (rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength))))
+      return None
     return parseAddress(t.slice(1, close))
   val colons = t.split(":").length - 1
   if colons == 0 then return parseAddress(t)
@@ -434,12 +429,10 @@ private parseCidr(text: string) -> (Vector[int], int)
   if bad then fail(s"`$text` is not a CIDR block: `$prefixText` is not a prefix length")
   val written = prefixText.toInt
   val prefix = if mappedV6 then written - 96 else written
-  if mappedV6 and written < 96 then fail(
-    s"`$text` is not a CIDR block: an IPv4-mapped block's prefix is at least 96"
-  )
-  if prefix > address.length * 8 then fail(
-    s"`$text` is not a CIDR block: the prefix is at most ${address.length * 8}"
-  )
+  if mappedV6 and written < 96
+    fail(s"`$text` is not a CIDR block: an IPv4-mapped block's prefix is at least 96")
+  if prefix > address.length * 8
+    fail(s"`$text` is not a CIDR block: the prefix is at most ${address.length * 8}")
   (address, prefix)
 
 // Whether `address` is in `block`: of the same family, and equal in the first `prefix` bits.

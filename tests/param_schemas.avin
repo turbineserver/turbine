@@ -36,9 +36,8 @@ private val textSchema = ParamSchema(TextValue())
 data SchemaUserId(n: long)
 
 impl FromParam for SchemaUserId
-  static parse(text: string) -> Option[SchemaUserId] = text.toLongOption.filter(n -> n >= 1).map(
-    n -> SchemaUserId(n)
-  )
+  static parse(text: string) -> Option[SchemaUserId] =
+    text.toLongOption.filter(n -> n >= 1).map(n -> SchemaUserId(n))
   static kind() -> string = "a user's number"
 
 impl ParamType for SchemaUserId
@@ -52,11 +51,8 @@ impl Input for SchemaUserId
   static valueType() -> Option[FieldType] = long.valueType()
   static valueSchema() -> Option[ParamSchema] = Some(SchemaUserId.paramSchema())
 
-private val userIdSchema = ParamSchema(
-  IntegerValue(minimum = Some(1)),
-  "int64",
-  "A user's number, from 1",
-)
+private val userIdSchema =
+  ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user's number, from 1")
 
 // An order of the program's own, one of two texts.
 data SchemaSort
@@ -84,17 +80,15 @@ impl FromParam for SchemaCode
   static kind() -> string = "three capital letters"
 
 impl ParamType for SchemaCode
-  static paramSchema() -> ParamSchema = ParamSchema(
-    TextValue(pattern = "^[A-Z]{3}$", minLength = Some(3), maxLength = Some(3))
-  )
+  static paramSchema() -> ParamSchema =
+    ParamSchema(TextValue(pattern = "^[A-Z]{3}$", minLength = Some(3), maxLength = Some(3)))
 
 // A ratio from 0 to 1.
 data SchemaRatio(r: real)
 
 impl FromParam for SchemaRatio
-  static parse(text: string) -> Option[SchemaRatio] = text.toRealOption.filter(r -> 0.0 <= r <= 1.0).map(
-    r -> SchemaRatio(r)
-  )
+  static parse(text: string) -> Option[SchemaRatio] =
+    text.toRealOption.filter(r -> 0.0 <= r <= 1.0).map(r -> SchemaRatio(r))
   static kind() -> string = "a ratio from 0 to 1"
 
 impl ParamType for SchemaRatio
@@ -163,9 +157,7 @@ data SchemaOwnQuery(
     note: SchemaNote,
 ) derives Query
 
-@test(
-  "a type of the program's own says its range, its closed set, its pattern and its bounds in the query"
-)
+@test("a type of the program's own says its range, its closed set, its pattern and its bounds in the query")
 ownQuerySchemas()
   val r = router().get("/", (q: SchemaOwnQuery) -> "x")
   assertEq(schemaOf(r, "user"), userIdSchema)
@@ -245,14 +237,10 @@ boundSchemas()
     Vector(("id", Vector(userIdSchema)), ("slug", Vector.empty[ParamSchema]())),
   )
 
-@test(
-  "a parameter of a mount prefix has the schema of the input that reads it, and none where none does"
-)
+@test("a parameter of a mount prefix has the schema of the input that reads it, and none where none does")
 prefixSchemas()
-  val read = router().mount(
-    "/orgs/:org",
-    router().get("/users/:id", (org: long, id: SchemaUserId) -> "x"),
-  )
+  val read =
+    router().mount("/orgs/:org", router().get("/users/:id", (org: long, id: SchemaUserId) -> "x"))
   assertEq(schemasIn(read), Vector(("org", Vector(longSchema)), ("id", Vector(userIdSchema))))
   val unread = router().mount("/orgs/:org", router().get("/users/:id", (id: SchemaUserId) -> "x"))
   assertEq(
