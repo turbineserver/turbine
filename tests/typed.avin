@@ -387,7 +387,7 @@ data OptionalSearch(
 data Order(descending: bool)
 
 impl Missable for Order
-  static whenMissing() -> Option[Order] = Some(Order(false))
+  static whenMissing -> Option[Order] = Some(Order(false))
 
 impl FromParam for Order
   static parse(text: string) -> Option[Order] = text match

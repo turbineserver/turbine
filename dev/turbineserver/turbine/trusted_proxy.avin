@@ -196,7 +196,7 @@ private isPort(s: string) -> bool
   if s.isEmpty or s.byteLength > 5 then return false
   for i in 0..<s.byteLength
     if not isDigitCode(code(s, i)) then return false
-  s.toInt() <= 65535
+  s.toInt <= 65535
 
 // The `for`, `proto` and `host` of each element of a `Forwarded` value, an empty text where an
 // element has none; `None` where the value is malformed: an unterminated quoted string, a parameter
@@ -332,7 +332,7 @@ private parseV4(s: string) -> Option[Vector[int]]
     if p.isEmpty or p.byteLength > 3 or (p.byteLength > 1 and p.startsWith("0")) then return None
     for i in 0..<p.byteLength
       if not isDigitCode(code(p, i)) then return None
-    val n = p.toInt()
+    val n = p.toInt
     if n > 255 then return None
     out.addOne(n)
   Some(out.toVector)
@@ -432,7 +432,7 @@ private parseCidr(text: string) -> (Vector[int], int)
     or prefixText.byteLength > 3
     or not prefixText.forall(c -> '0' <= c <= '9')
   if bad then fail(s"`$text` is not a CIDR block: `$prefixText` is not a prefix length")
-  val written = prefixText.toInt()
+  val written = prefixText.toInt
   val prefix = if mappedV6 then written - 96 else written
   if mappedV6 and written < 96 then fail(
     s"`$text` is not a CIDR block: an IPv4-mapped block's prefix is at least 96"

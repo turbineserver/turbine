@@ -1053,10 +1053,11 @@ class RouteTable private (
 
   // The answers the server makes itself for an error status, a request it cannot read or one that
   // runs too long, rendered by the root router's error format, which is given no request: `serve`
-  // gives it to the server, and so does a program giving `handle` to the engine's own `serve`.
+  // gives it to the server, and so does a program giving `handle` to the engine's own `serve`. The
+  // server's reason for the status is the error's detail, which a format writing HTML or JSON escapes.
   errorPage -> ErrorPage
     val format = rootFormat
-    status -> renderedBy(format, StatusError(status), None)
+    (status, reason) -> renderedBy(format, StatusError(status, reason), None)
 
   // Whether the route answering `request` streams its body: the engine's server asks it of each
   // request once its head is read, as its `streamsBody`, and leaves the body on the connection where

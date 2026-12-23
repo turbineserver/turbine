@@ -16,7 +16,7 @@ import dev.turbineserver.turbine.{
 data PathUserId(n: long) derives PathParam
 
 impl FromParam for PathUserId
-  static parse(text: string) -> Option[PathUserId] = text.toLongOption().filter(n -> n >= 1).map(
+  static parse(text: string) -> Option[PathUserId] = text.toLongOption.filter(n -> n >= 1).map(
     n -> PathUserId(n)
   )
   static kind() -> string = "a user's number"

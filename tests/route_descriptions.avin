@@ -127,7 +127,7 @@ describedHosts()
 data DescribedLevel(n: int)
 
 impl FromParam for DescribedLevel
-  static parse(text: string) -> Option[DescribedLevel] = text.toIntOption().map(
+  static parse(text: string) -> Option[DescribedLevel] = text.toIntOption.map(
     n -> DescribedLevel(n)
   )
   static kind() -> string = "a level"
@@ -352,8 +352,8 @@ impl[T: Formed] Formed for Vector[T]
 
 derive Formed for T
   static form(forms: Forms) -> string
-    forms.learn(T.shape().name, () -> T.walkShape(FormFields(forms, Vector())).told.mkString(" "))
-    T.shape().name
+    forms.learn(T.shape.name, () -> T.walkShape(FormFields(forms, Vector())).told.mkString(" "))
+    T.shape.name
 
 class FormFields(private val forms: Forms, val told: Vector[string]): ShapeTypeVisitor
   override variant(v: VariantShape) -> FormFields = self
@@ -478,7 +478,7 @@ describedContentValues()
   assertEq(one.withValue(4).value[int](), Some(4))
   assertEq(bare.value[int](), None)
   assertEq(one, bare.withValue(3).withValue(FormSchema("a", Vector())))
-  assertEq(one.hash(), bare.hash())
+  assertEq(one.hash, bare.hash)
   assert(one != bare)
   assert(bare != Content("text/html"))
   assertEq(f"$one%?", "Content(\"text/plain\")")

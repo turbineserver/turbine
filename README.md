@@ -300,7 +300,10 @@ response so far. A streamed body whose read fails in the handler or a middleware
 route's format too: `413` over the reader's limit, `408` too slow, `400` malformed. Every answer the
 server makes before a route or its middleware has the request, such as the `413` of a buffered body past
 `maxBodyBytes`, `table.serve` renders in the root's format; the table's `errorPage` is that rendering,
-for serving `handle` with the engine's `serve` directly.
+for serving `handle` with the engine's `serve` directly. The server's reason for such an answer, a phrase
+for the client like `the body is over the limit of 8 bytes`, is the error's `detail`, so the plain format
+sends it as the body; it may hold text the client sent, so a format writing HTML or JSON escapes the
+detail as it escapes any text. The `500` of a trap has no detail.
 
 A format is a function from the error and the request to the response's headers and body, so a format
 such as RFC 9457's `application/problem+json` is an add-on's value of `ErrorFormat`, not core's. The
@@ -585,7 +588,7 @@ val scoreContent = Content("text/csv").withValue(Columns(["player", "points"]))
 impl Input for Score
   static source() -> Source = FromBody
   static read(r: ServerRequest, param: string) -> Result[Score, StatusError] = r.text.split(",") match
-    [player, points] if points.toIntOption().isDefined -> Ok(Score(player, points.toIntOption().get))
+    [player, points] if points.toIntOption.isDefined -> Ok(Score(player, points.toIntOption.get))
     _ -> Err(StatusError(400, "expected a player and a whole number of points"))
   static contents() -> Vector[Content] = [scoreContent]
 
@@ -636,7 +639,7 @@ import dev.turbineserver.turbine.{
 data MemberId(n: long) derives PathParam
 
 impl FromParam for MemberId
-  static parse(text: string) -> Option[MemberId] = text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
+  static parse(text: string) -> Option[MemberId] = text.toLongOption.filter(n -> n >= 1).map(n -> MemberId(n))
   static kind() -> string = "a member's number"
 
 impl ParamType for MemberId

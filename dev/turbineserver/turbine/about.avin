@@ -146,7 +146,7 @@ impl Eq for Content
   )
 
 impl Hash for Content
-  hash() -> long = contentType.hash()
+  hash -> long = contentType.hash
 
 // The call that makes the content, without its values: `Content("text/csv")`.
 impl Debug for Content
@@ -307,5 +307,5 @@ class HeaderDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
 // The parameter `name` at `place` that the field `f` of a `Query` or `Headers` type reads as its `F`.
 private fieldParameter[F: ParamType](f: FieldShape, name: string, place: Place) -> Parameter
   val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
-  val required = not f.hasDefault and F.whenMissing().isEmpty
+  val required = not f.hasDefault and F.whenMissing.isEmpty
   Parameter(name, place, Vector(read), required, describedAs(f), Vector(F.paramSchema()))

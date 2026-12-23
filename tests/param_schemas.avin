@@ -36,7 +36,7 @@ private val textSchema = ParamSchema(TextValue())
 data SchemaUserId(n: long)
 
 impl FromParam for SchemaUserId
-  static parse(text: string) -> Option[SchemaUserId] = text.toLongOption().filter(n -> n >= 1).map(
+  static parse(text: string) -> Option[SchemaUserId] = text.toLongOption.filter(n -> n >= 1).map(
     n -> SchemaUserId(n)
   )
   static kind() -> string = "a user's number"
@@ -92,7 +92,7 @@ impl ParamType for SchemaCode
 data SchemaRatio(r: real)
 
 impl FromParam for SchemaRatio
-  static parse(text: string) -> Option[SchemaRatio] = text.toRealOption().filter(r -> 0.0 <= r <= 1.0).map(
+  static parse(text: string) -> Option[SchemaRatio] = text.toRealOption.filter(r -> 0.0 <= r <= 1.0).map(
     r -> SchemaRatio(r)
   )
   static kind() -> string = "a ratio from 0 to 1"

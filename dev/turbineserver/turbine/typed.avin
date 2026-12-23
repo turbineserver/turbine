@@ -251,7 +251,7 @@ class QueryReader(
       Some(v) -> Ok(v)
       None -> Err(Invalid("query parameter", f.name, text, F.kind()))
 
-  missing[F: ParamType](f: FieldShape) -> Result[F, ParamError] = F.whenMissing() match
+  missing[F: ParamType](f: FieldShape) -> Result[F, ParamError] = F.whenMissing match
     Some(v) -> Ok(v)
     None -> Err(Missing("query parameter", f.name))
 
@@ -279,7 +279,7 @@ derive Headers for T
   static read(r: ServerRequest, param: string) -> Result[T, StatusError] =
     T.build(HeaderReader(r.headers, 0)).mapErr(e -> StatusError.from(e))
   static problems() -> Vector[HandlerProblem] =
-    T.walkShape(HeaderCheck(T.shape().name, Vector())).problems
+    T.walkShape(HeaderCheck(T.shape.name, Vector())).problems
   static parameters() -> Vector[Parameter] =
     T.walkShape(HeaderDescriber(Vector())).parameters
 
@@ -302,7 +302,7 @@ private hyphenated(name: string) -> string
   var after = false
   for c in name.chars
     if c.isUpper and after then out += "-"
-    out += c.toLower.toString()
+    out += c.toLower.toString
     after = c.isLower or c.isDigit
   out
 
@@ -343,7 +343,7 @@ class HeaderReader(
       Some(v) -> Ok(v)
       None -> Err(Invalid("header", name, text, F.kind()))
 
-  missing[F: ParamType](f: FieldShape) -> Result[F, ParamError] = F.whenMissing() match
+  missing[F: ParamType](f: FieldShape) -> Result[F, ParamError] = F.whenMissing match
     Some(v) -> Ok(v)
     None -> Err(Missing("header", headerOf(f)))
 
@@ -377,12 +377,12 @@ derive RouteData for T
       param: string,
   ) -> Result[T, StatusError] = T.build(FieldReader(r, 0))
   static named() -> Vector[(string, Source)] = T.walkShape(
-    FieldCheck(T.shape().name, Vector(), Vector(), Vector())
+    FieldCheck(T.shape.name, Vector(), Vector(), Vector())
   ).named
   static problems() -> Vector[HandlerProblem] =
-    T.walkShape(FieldCheck(T.shape().name, Vector(), Vector(), Vector())).problems
+    T.walkShape(FieldCheck(T.shape.name, Vector(), Vector(), Vector())).problems
   static bodies() -> Vector[Source] = T.walkShape(
-    FieldCheck(T.shape().name, Vector(), Vector(), Vector())
+    FieldCheck(T.shape.name, Vector(), Vector(), Vector())
   ).bodies
   static parameters() -> Vector[Parameter] = T.walkShape(
     FieldDescriber(Vector(), Vector())

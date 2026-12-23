@@ -128,10 +128,10 @@ spelledNames()
 data Priority(level: int)
 
 impl Missable for Priority
-  static whenMissing() -> Option[Priority] = Some(Priority(3))
+  static whenMissing -> Option[Priority] = Some(Priority(3))
 
 impl FromParam for Priority
-  static parse(text: string) -> Option[Priority] = text.toIntOption().filter(n -> 0 <= n <= 7).map(
+  static parse(text: string) -> Option[Priority] = text.toIntOption.filter(n -> 0 <= n <= 7).map(
     n -> Priority(n)
   )
   static kind() -> string = "a priority from 0 to 7"

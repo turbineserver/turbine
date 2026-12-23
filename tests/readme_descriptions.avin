@@ -56,8 +56,8 @@ impl Input for Score
       r: ServerRequest,
       param: string,
   ) -> Result[Score, StatusError] = r.text.split(",") match
-    [player, points] if points.toIntOption().isDefined -> Ok(
-      Score(player, points.toIntOption().get)
+    [player, points] if points.toIntOption.isDefined -> Ok(
+      Score(player, points.toIntOption.get)
     )
     _ -> Err(StatusError(400, "expected a player and a whole number of points"))
   static contents() -> Vector[Content] = [scoreContent]

@@ -6,7 +6,7 @@ module tests
 // format in scope, set per router and scoped by mount prefix as middleware is, `plainErrors` where none
 // is set.
 
-import avin.net.http.{Handler, NotAForm, ParamError, Response, ServerRequest}
+import avin.net.http.{Handler, NotAForm, ParamError, Response, ServerRequest, rendered}
 import avin.threads.{withDeadline, withTimeout}
 import avin.time.{now, seconds}
 
@@ -262,7 +262,7 @@ formatSeesRequest()
   val client = TestClient(table)
   assertEq(line(client.get("/a")), "404 /a")
   assertEq(line(client.get("/b/c")), "404 /b/c")
-  assertEq(table.errorPage(413).text, "-")
+  assertEq(table.errorPage(413, "").text, "-")
 
 @test("the block form sets a format for its router and its scopes")
 blockFormat()
@@ -490,9 +490,15 @@ streamedTooLong()
   )
   defer client.close()
   assertEq(line(client.post("/api/up", "short")), "200 read true")
-  assertEq(line(client.post("/api/up", "far too long")), "413 b 413")
-  assertEq(line(client.post("/api/read/up", "far too long")), "413 b 413")
-  assertEq(line(client.post("/up", "far too long")), "413 a 413")
+  assertEq(
+    line(client.post("/api/up", "far too long")),
+    "413 b 413 the body is over the limit of 8 bytes",
+  )
+  assertEq(
+    line(client.post("/api/read/up", "far too long")),
+    "413 b 413 the body is over the limit of 8 bytes",
+  )
+  assertEq(line(client.post("/up", "far too long")), "413 a 413 the body is over the limit of 8 bytes")
 
 // A value a middleware hands on.
 data Tenant(name: string)
@@ -562,6 +568,27 @@ serverAnswers()
   val r = client.post("/notes", "too long")
   assertEq(
     s"${r.status} ${r.text} ${r.header("Content-Type").getOrElse("-")}",
-    "413 r 413 text/x-r",
+    "413 r 413 the body is over the limit of 4 bytes text/x-r",
   )
-  assertEq(table.errorPage(408).text, "r 408")
+  assertEq(table.errorPage(408, "").text, "r 408")
+
+@test("the server's reason for a status of its own reaches the root format as the error's detail")
+serverReasonIsDetail()
+  val table = compiled(router().errorFormat(fmt("r")).mount("/api", router().errorFormat(fmt("b"))))
+  assertEq(table.errorPage(400, "no Host header").text, "r 400 no Host header")
+  assertEq(table.errorPage(500, "").text, "r 500")
+
+@test("the server's reason reaches a format as it was given, for the format to escape")
+serverReasonVerbatim()
+  val detailed: ErrorFormat = (e, _) -> Response.text(e.status, s"[${e.detail}]")
+  val table = compiled(router().errorFormat(detailed))
+  val reason = "the target `/a?<b>\"c\"&d` is too long"
+  assertEq(table.errorPage(414, reason).text, s"[$reason]")
+  assertEq(rendered(table.errorPage, 414, reason).status, 414)
+
+@test("the plain format writes the server's reason where there is one, and the phrase where not")
+plainServerReason()
+  val table = compiled(router().get("/", say("ok")))
+  assertEq(table.errorPage(400, "no Host header").text, "no Host header\n")
+  assertEq(table.errorPage(400, "").text, "Bad Request\n")
+  assertEq(table.errorPage(408, "").status, 408)

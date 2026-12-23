@@ -94,7 +94,7 @@ impl Eq for StatusError
 
 // The values take no part, so a value's own hash is never asked for; equal errors still agree.
 impl Hash for StatusError
-  hash() -> long = (status, detail, headers).hash()
+  hash -> long = (status, detail, headers).hash
 
 // The call that makes the error, without its values: `StatusError(404, "no user 7", [])`.
 impl Debug for StatusError
@@ -172,11 +172,13 @@ private data ErrorScope(format: ErrorFormat)
 // middleware's included, and the `413`, `408` or `400` of a streamed body whose read fails there. The
 // server renders that `500` before it runs any failure observer, so every middleware's observer sees it
 // as the response decided so far. The format is given the request as the server read it, which the
-// server hands the page, and never the trap's reason, which is the server's to log, not the client's
-// to read.
+// server hands the page, and the server's reason for the status as the error's detail: a phrase for
+// the client such as `the body is longer than the limit`, which may hold text the client sent, so a
+// format writing HTML or JSON escapes it as it does any detail. The `500` of a trap has no reason:
+// the trap's is the server's to log, not the client's to read.
 private scoped(format: ErrorFormat, handler: Handler) -> Handler = r ->
   r.withErrorPage(
-    (status, asRead) -> renderedBy(format, StatusError(status), Some(asRead)),
+    (status, reason, asRead) -> renderedBy(format, StatusError(status, reason), Some(asRead)),
     () -> handler(r.withValue(ErrorScope(format))),
   )
 
