@@ -13,8 +13,8 @@ import dev.turbineserver.turbine
 
 import dev.turbineserver.turbine.{
   About, Answer, BodyStream, Bound, Content, Endpoint, FromBody, FromSegment, InPath, InQuery,
-  InRest, Input, Parameter, PathRest, Place, Query, Reply, RequestBody, RouteData, Router, router,
-  Source, StatusError
+  InRest, Input, Parameter, ParamType, PathRest, Place, Query, Reply, RequestBody, RouteData,
+  Router, router, Source, StatusError
 }
 
 // A parameter in one line: `path id: long`, its types joined by `&`, `?` after the name of one a request
@@ -69,7 +69,13 @@ describedTypesAgree()
   assertEq(byField.parameters(2).types.map(t -> t.moduleName), Vector("dev.turbineserver.turbine"))
   assertEq(
     byField.parameters(0),
-    Parameter("n", InPath, Vector(FieldType("int", "", Vector(), false)), true),
+    Parameter(
+      "n",
+      InPath,
+      Vector(FieldType("int", "", Vector(), false)),
+      true,
+      schemas = Vector(int.paramSchema()),
+    ),
   )
 
 @test("inputs that take no position leave the positions of the others alone")
@@ -125,6 +131,8 @@ impl FromParam for DescribedLevel
     n -> DescribedLevel(n)
   )
   static kind() -> string = "a level"
+
+impl ParamType for DescribedLevel
 
 data DescribedSearch(
     term: string,

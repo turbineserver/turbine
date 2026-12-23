@@ -79,19 +79,24 @@ private names(key: string, p: Parameter) -> bool =
 // nothing reads or whose input does not say its type. `description` says what it is, empty where
 // nothing describes it: the route's `About.parameters` text of its name where there is one, and
 // otherwise the first text the handler's types give it, in the order the handler reads them.
+// `schemas` says what its text may be: the `ParamSchema` of each type it is read as that says, each
+// once, in the order the handler reads them, so a parameter read as several types has several, and
+// one whose types say nothing has none.
 data Parameter(
     name: string,
     place: Place,
     types: Vector[FieldType],
     required: bool,
     description: string = "",
+    schemas: Vector[ParamSchema] = Vector.empty[ParamSchema](),
 )
 
 // Where an input of the source `s`, which reads the path, reads it.
 private placeOf(s: Source) -> Place = if s == FromRest then InRest else InPath
 
 // `readings` with those of one parameter made one, where the first of them stands: of every type they
-// read it as, required where one of them requires it, and described by the first of them that is.
+// read it as, required where one of them requires it, described by the first of them that is, and
+// of every schema they give.
 private merged(readings: Vector[Parameter]) -> Vector[Parameter]
   val out = Buffer[Parameter]()
   for r in readings
@@ -104,9 +109,14 @@ private merged(readings: Vector[Parameter]) -> Vector[Parameter]
           same.flatMap(p -> p.types).distinct,
           same.exists(p -> p.required),
           firstDescription(same),
+          schemasOf(same),
         )
       )
   out.toVector
+
+// Every schema `readings` give, each once, in the order they give them.
+private schemasOf(readings: Vector[Parameter]) -> Vector[ParamSchema] =
+  readings.flatMap(p -> p.schemas).distinct
 
 // What a body is: its content type, or a range of them such as `*/*`, and the values `withValue` gave
 // it, one of each type, for a reader that knows their types to take with `value`. They are how a body
@@ -171,7 +181,13 @@ impl Told
 private toldIn[A: Input](at: string) -> Told
   val here =
     if isPositional(A.source()) then Vector(
-      Parameter(at, placeOf(A.source()), A.valueType().toVector, true)
+      Parameter(
+        at,
+        placeOf(A.source()),
+        A.valueType().toVector,
+        true,
+        schemas = A.valueSchema().toVector,
+      )
     )
     else Vector.empty[Parameter]()
   Told(
@@ -221,12 +237,19 @@ impl Endpoint
       val name = boundName(s).getOrElse("")
       val place = if isRest(s) then InRest else InPath
       val same = read.filter(p -> p.place == place and p.name == name)
-      Parameter(name, place, same.flatMap(p -> p.types), true, firstDescription(same))
+      Parameter(
+        name,
+        place,
+        same.flatMap(p -> p.types),
+        true,
+        firstDescription(same),
+        schemasOf(same),
+      )
     )
     val given = about.map(a -> a.parameters).getOrElse(Map.empty[string, string]())
     (bound ++ read.filter(p -> p.place == InQuery or p.place == InHeader)).map(p ->
       val text = given.keys.toVector.sorted.find(k -> names(k, p)).map(k -> given(k))
-      Parameter(p.name, p.place, p.types, p.required, text.getOrElse(p.description))
+      p with {description = text.getOrElse(p.description)}
     )
 
 // The names `e.about` gives a text in `parameters` for that are not among the route's parameters, in
@@ -258,30 +281,31 @@ class FieldDescriber(
           Vector(F.valueType().getOrElse(f.fieldType)),
           true,
           describedAs(f),
+          F.valueSchema().toVector,
         )
       FieldDescriber(parameters :+ read, contents)
     else self
 
 // The query parameters a `Query` type's fields are, gathered field by field: one is required where it
-// has neither a default nor a value for its absence, and an `Option` is listed as the type it holds.
-// `Query`'s template walks with it.
+// has neither a default nor a value for its absence, an `Option` is listed as the type it holds, and
+// each has its type's schema. `Query`'s template walks with it.
 class QueryDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
   override variant(v: VariantShape) -> QueryDescriber = self
 
-  field[F: FromParam](f: FieldShape) -> QueryDescriber
-    val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
-    val required = not f.hasDefault and F.whenMissing().isEmpty
-    QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required, describedAs(f)))
+  field[F: ParamType](f: FieldShape) -> QueryDescriber =
+    QueryDescriber(parameters :+ fieldParameter[F](f, f.name, InQuery))
 
 // The headers a `Headers` type's fields read, gathered field by field, each named in lower case as it
-// is read: one is required where it has neither a default nor a value for its absence, and an `Option`
-// is listed as the type it holds. `Headers`'s template walks with it.
+// is read: one is required where it has neither a default nor a value for its absence, an `Option`
+// is listed as the type it holds, and each has its type's schema. `Headers`'s template walks with it.
 class HeaderDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
   override variant(v: VariantShape) -> HeaderDescriber = self
 
-  field[F: FromParam](f: FieldShape) -> HeaderDescriber
-    val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
-    val required = not f.hasDefault and F.whenMissing().isEmpty
-    HeaderDescriber(
-      parameters :+ Parameter(headerOf(f), InHeader, Vector(read), required, describedAs(f))
-    )
+  field[F: ParamType](f: FieldShape) -> HeaderDescriber =
+    HeaderDescriber(parameters :+ fieldParameter[F](f, headerOf(f), InHeader))
+
+// The parameter `name` at `place` that the field `f` of a `Query` or `Headers` type reads as its `F`.
+private fieldParameter[F: ParamType](f: FieldShape, name: string, place: Place) -> Parameter
+  val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
+  val required = not f.hasDefault and F.whenMissing().isEmpty
+  Parameter(name, place, Vector(read), required, describedAs(f), Vector(F.paramSchema()))

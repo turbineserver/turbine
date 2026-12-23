@@ -10,7 +10,8 @@ import avin.net.http.{FromParam, ServerRequest}
 
 import dev.turbineserver.turbine.{
   About, Bound, Describe, HeaderName, HeaderOfTheServer, Headers, InHeader, InPath, InQuery,
-  NotAHeaderName, Parameter, Query, RouteData, Router, router, RouteTable, UnknownDescribedParameter
+  IntegerValue, NotAHeaderName, Parameter, ParamSchema, ParamType, Query, RouteData, Router, router,
+  RouteTable, UnknownDescribedParameter
 }
 
 import dev.turbineserver.turbine.testing.TestClient
@@ -135,6 +136,10 @@ impl FromParam for Priority
   )
   static kind() -> string = "a priority from 0 to 7"
 
+impl ParamType for Priority
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(0), maximum = Some(7)), "int32")
+
 data Prioritized(priority: Priority) derives Headers
 
 @test(
@@ -233,7 +238,14 @@ describedHeaders()
   val signature = r.endpoints()(0).signature.get.parameters
   assertEq(
     signature(2),
-    Parameter("api-key", InHeader, signature(2).types, true, "The caller's key"),
+    Parameter(
+      "api-key",
+      InHeader,
+      signature(2).types,
+      true,
+      "The caller's key",
+      Vector(string.paramSchema()),
+    ),
   )
   assertEq(signature.map(p -> p.place), Vector(InPath, InQuery, InHeader, InHeader))
 

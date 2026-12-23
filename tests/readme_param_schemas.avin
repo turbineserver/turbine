@@ -1,0 +1,85 @@
+module tests
+
+// The README's example of parameter types that describe themselves: a member's number read from the
+// query, a header and the path, and an order of two texts.
+import avin.net.http.{FromParam, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  ChoiceValue, FromSegment, get, Headers, Input, IntegerValue, ParamSchema, ParamType, Query,
+  router, Source, StatusError, TextValue
+}
+
+// A member's number, from 1.
+data MemberId(n: long)
+
+impl FromParam for MemberId
+  static parse(text: string) -> Option[MemberId] = text.toLongOption().filter(n -> n >= 1).map(
+    n -> MemberId(n)
+  )
+  static kind() -> string = "a member's number"
+
+impl ParamType for MemberId
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
+
+impl Input for MemberId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] =
+    long.read(r, param).map(n -> MemberId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
+
+// The order to list members in.
+data MemberOrder
+  Newest
+  Oldest
+
+impl FromParam for MemberOrder
+  static parse(text: string) -> Option[MemberOrder] = text match
+    "newest" -> Some(Newest)
+    "oldest" -> Some(Oldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for MemberOrder
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["newest", "oldest"]))
+
+data MemberPage(order: MemberOrder = Newest, after: Option[MemberId], limit: int = 20) derives Query
+
+data Acting(onBehalfOf: Option[MemberId]) derives Headers
+
+val readmeMemberList = router
+  get("/members", (p: MemberPage, a: Acting) -> s"members by ${p.order}")
+  get("/members/:id", (id: MemberId) -> s"member ${id.n}")
+
+// A note that says nothing of its text.
+data ReadmeNote(text: string)
+
+impl FromParam for ReadmeNote
+  static parse(text: string) -> Option[ReadmeNote] = Some(ReadmeNote(text))
+  static kind() -> string = "a note"
+
+impl ParamType for ReadmeNote
+
+@test("the README's member parameters have the schemas their types give")
+readmeParamSchemas()
+  val memberId = ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
+  val page = readmeMemberList.endpoints()(0).parameters
+  assertEq(page.map(p -> p.name), Vector("order", "after", "limit", "on-behalf-of"))
+  assertEq(page(0).schemas, Vector(ParamSchema(ChoiceValue(["newest", "oldest"]))))
+  assertEq(page(1).schemas, Vector(memberId))
+  assertEq(page(2).schemas, Vector(ParamSchema(IntegerValue(), "int32")))
+  assertEq(page(3).schemas, Vector(memberId))
+  assertEq(readmeMemberList.endpoints()(1).parameters(0).schemas, Vector(memberId))
+  assertEq(
+    long.paramSchema() with {value = IntegerValue(minimum = Some(1))},
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64"),
+  )
+  assertEq(ReadmeNote.paramSchema(), ParamSchema(TextValue()))
+
+@test("the README's members are served as their types read them")
+readmeParamServing()
+  val table = compiled(readmeMemberList)
+  assertEq(got(table, "/members?order=oldest"), "200 members by Oldest")
+  assertEq(got(table, "/members/7"), "200 member 7")
+  assertEq(got(table, "/members?after=0").take(3), "400")

@@ -98,7 +98,10 @@ Other inputs take no position:
 - `PathRest` reads a last `*name` parameter: `get("/files/*rest", (rest: PathRest) -> rest.text)`.
 - A type that `derives Query` reads its fields from the query string by name, a field the query does
   not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`. An `Option`
-  field without a default is `None` where the query leaves it out.
+  field without a default is `None` where the query leaves it out. Each field's type is a
+  `ParamType`: a type `FromParam` reads that says what its text may be. Every type `FromParam` reads
+  is one, and so is an `Option` of one; a type of the program's own implements both (see **Parameter
+  types that describe themselves** below).
 - A type that `derives Headers` reads its fields from the request's headers the same way (see
   **Headers** below).
 - A body input reads the body. Core has no body codec of its own: an add-on supplies one by
@@ -547,9 +550,10 @@ people.endpoints().map(line)
   prefixes included, then those its handler reads from the query and the headers, in the order it
   first reads them. Each has its `name`, its `place` (`InPath`, `InRest` for a `*name` parameter,
   `InQuery`, `InHeader`), the `types` it is read as, whether it is `required`, as a query parameter
-  or a header without a default is, and its `description`, empty where nothing describes it. `types`
-  holds one type unless a handler reads the parameter several times as different ones, and none where
-  nothing reads it.
+  or a header without a default is, its `description`, empty where nothing describes it, and its
+  `schemas`, what its text may be. `types` holds one type unless a handler reads the parameter several
+  times as different ones, and none where nothing reads it; `schemas` holds the schema of each type
+  that gives one, each once.
 - A header's `name` is in lower case, the form HTTP/2 and HTTP/3 send, whatever case a
   `@HeaderName` wrote it in, so one header read by two types is one parameter; `About.parameters`
   names a header in any case. Every header a handler reads is listed, `Accept`, `Content-Type` and
@@ -596,10 +600,90 @@ signature.body.get.contents(0).value[Columns]()         // Some(Columns([player,
 signature.answers(0).content.get.value[Columns]()       // Some(Columns([player, points]))
 ```
 
-A path input of a program's own says the type its text is read as with `valueType`, and an input that
-reads parameters by name lists them with `parameters`. All four members have defaults, so a type that
-gives none is served all the same and says nothing of itself. They are asked only when an endpoint is
-read, never while a request is served.
+A path input of a program's own says the type its text is read as with `valueType` and what its text
+may be with `valueSchema`, and an input that reads parameters by name lists them with `parameters`.
+All five members have defaults, so a type that gives none is served all the same and says nothing of
+itself. They are asked only when an endpoint is read, never while a request is served.
+
+**Parameter types that describe themselves.** A parameter is text, and each of its `schemas` is a
+`ParamSchema` saying which texts its type reads: a `value`, a `format` naming a well-known form of it,
+and a `description` of what any value of the type is. The value is one of five kinds:
+
+- `IntegerValue(minimum, maximum)`: a whole number, within the bounds that are given. `int` is
+  `ParamSchema(IntegerValue(), "int32")` and `long` the same with `"int64"`.
+- `RealValue(minimum, maximum)`: a number, as `real` reads it (format `double`).
+- `BoolValue`: `true` or `false`.
+- `ChoiceValue(choices)`: exactly one of a closed set of texts.
+- `TextValue(pattern, minLength, maxLength)`: text matching a regular expression, of a length within
+  the bounds that are given. `string` is `ParamSchema(TextValue())`, any text, and `Uuid` the same
+  with the format `uuid`.
+
+A type of the program's own that a query parameter or a header is read as implements `FromParam`,
+which reads it, and `ParamType`, which says what it reads. A type read from the path says so in its
+`Input`'s `valueSchema`:
+
+```avin
+import avin.net.http.{FromParam, ServerRequest}
+import dev.turbineserver.turbine.{
+  ChoiceValue, FromSegment, get, Headers, Input, IntegerValue, ParamSchema, ParamType, Query, router,
+  Source, StatusError
+}
+
+// A member's number, from 1.
+data MemberId(n: long)
+
+impl FromParam for MemberId
+  static parse(text: string) -> Option[MemberId] = text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
+  static kind() -> string = "a member's number"
+
+impl ParamType for MemberId
+  static paramSchema() -> ParamSchema = ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
+
+impl Input for MemberId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] = long.read(r, param).map(n -> MemberId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
+
+// The order to list members in.
+data MemberOrder
+  Newest
+  Oldest
+
+impl FromParam for MemberOrder
+  static parse(text: string) -> Option[MemberOrder] = text match
+    "newest" -> Some(Newest)
+    "oldest" -> Some(Oldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for MemberOrder
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["newest", "oldest"]))
+
+data MemberPage(order: MemberOrder = Newest, after: Option[MemberId], limit: int = 20) derives Query
+
+data Acting(onBehalfOf: Option[MemberId]) derives Headers
+
+val members = router
+  get("/members", (p: MemberPage, a: Acting) -> s"members by ${p.order}")
+  get("/members/:id", (id: MemberId) -> s"member ${id.n}")
+
+val page = members.endpoints()(0).parameters
+page(0).schemas   // [ParamSchema(ChoiceValue(["newest", "oldest"]))]
+page(1).schemas   // [ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")]
+page(2).schemas   // [ParamSchema(IntegerValue(), "int32")]
+page(3).schemas   // the header on-behalf-of: the same as `after`
+members.endpoints()(1).parameters(0).schemas   // the path's id: the same again
+```
+
+An `Option` reads what the type it holds reads, so `after` has `MemberId`'s schema, and that it may
+be left out is its `required`. A schema can start from another: `long.paramSchema() with {value =
+IntegerValue(minimum = Some(1))}`. A `ParamType` that gives no `paramSchema`, written as the line
+`impl ParamType for Note` alone, says it reads any text, `ParamSchema(TextValue())`, which is true of
+every type and says nothing more. Turbine checks no schema against what `parse` reads; the two are
+the type's to keep in step. A describer renders a schema in its own vocabulary; as a JSON Schema,
+`ParamSchema(IntegerValue(minimum = Some(1)), "int64")` is `{"type": "integer", "format": "int64",
+"minimum": 1}` and a `ChoiceValue` is an `enum` of strings.
 
 ## Lifecycle
 

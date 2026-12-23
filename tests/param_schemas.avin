@@ -1,0 +1,319 @@
+module tests
+
+// What a parameter's type says its text may be, as `Parameter.schemas` gives it: the built-in types'
+// schemas in the path, the query and the headers; a type of the program's own as a whole number of a
+// range, as a closed set of texts, as text of a pattern and a length, as a real of a range, and as
+// any text where it says nothing; an `Option` of one; a parameter read by a prefix's pattern; one read
+// twice; and inputs that say nothing of their text.
+
+import avin.net.http.{FromParam, ServerRequest}
+import avin.uuid.Uuid
+
+import dev.turbineserver.turbine.{
+  About, BoolValue, Bound, ChoiceValue, Endpoint, FromRequest, FromSegment, Headers, HeaderName,
+  InHeader, Input, IntegerValue, InQuery, Parameter, ParamSchema, ParamType, PathRest, Query,
+  RealValue, RouteData, Router, router, Source, StatusError, TextValue
+}
+
+// The schemas of each parameter of the one route of `r`, by name.
+private schemasIn(r: Router) -> Vector[(string, Vector[ParamSchema])]
+  assertEq(r.endpoints().length, 1)
+  r.endpoints()(0).parameters.map(p -> (p.name, p.schemas))
+
+// The one schema of the parameter `name` of the one route of `r`.
+private schemaOf(r: Router, name: string) -> ParamSchema
+  val found = schemasIn(r).find(p -> p.0 == name).get.1
+  assertEq(found.length, 1)
+  found(0)
+
+private val intSchema = ParamSchema(IntegerValue(), "int32")
+
+private val longSchema = ParamSchema(IntegerValue(), "int64")
+
+private val textSchema = ParamSchema(TextValue())
+
+// A number of the program's own that is written as a whole number from 1.
+data SchemaUserId(n: long)
+
+impl FromParam for SchemaUserId
+  static parse(text: string) -> Option[SchemaUserId] = text.toLongOption().filter(n -> n >= 1).map(
+    n -> SchemaUserId(n)
+  )
+  static kind() -> string = "a user's number"
+
+impl ParamType for SchemaUserId
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user's number, from 1")
+
+impl Input for SchemaUserId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[SchemaUserId, StatusError] =
+    long.read(r, param).map(n -> SchemaUserId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(SchemaUserId.paramSchema())
+
+private val userIdSchema = ParamSchema(
+  IntegerValue(minimum = Some(1)),
+  "int64",
+  "A user's number, from 1",
+)
+
+// An order of the program's own, one of two texts.
+data SchemaSort
+  Newest
+  Oldest
+
+impl FromParam for SchemaSort
+  static parse(text: string) -> Option[SchemaSort] = text match
+    "newest" -> Some(Newest)
+    "oldest" -> Some(Oldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for SchemaSort
+  static paramSchema() -> ParamSchema =
+    ParamSchema(ChoiceValue(["newest", "oldest"]), description = "The order to list in")
+
+// A code of three capital letters.
+data SchemaCode(text: string)
+
+impl FromParam for SchemaCode
+  static parse(text: string) -> Option[SchemaCode] =
+    if text.charCount == 3 and text.chars.forall(c -> 'A' <= c <= 'Z') then Some(SchemaCode(text))
+    else None
+  static kind() -> string = "three capital letters"
+
+impl ParamType for SchemaCode
+  static paramSchema() -> ParamSchema = ParamSchema(
+    TextValue(pattern = "^[A-Z]{3}$", minLength = Some(3), maxLength = Some(3))
+  )
+
+// A ratio from 0 to 1.
+data SchemaRatio(r: real)
+
+impl FromParam for SchemaRatio
+  static parse(text: string) -> Option[SchemaRatio] = text.toRealOption().filter(r -> 0.0 <= r <= 1.0).map(
+    r -> SchemaRatio(r)
+  )
+  static kind() -> string = "a ratio from 0 to 1"
+
+impl ParamType for SchemaRatio
+  static paramSchema() -> ParamSchema =
+    real.paramSchema() with {value = RealValue(minimum = Some(0.0), maximum = Some(1.0))}
+
+// A note of the program's own that says nothing of its text.
+data SchemaNote(text: string)
+
+impl FromParam for SchemaNote
+  static parse(text: string) -> Option[SchemaNote] = Some(SchemaNote(text))
+  static kind() -> string = "a note"
+
+impl ParamType for SchemaNote
+
+data SchemaBuiltins(
+    s: string,
+    i: int,
+    l: long,
+    r: real,
+    b: bool,
+    u: Uuid,
+) derives Query
+
+@test("each built-in type says what its text is in the query")
+builtinQuerySchemas()
+  val r = router().get("/", (q: SchemaBuiltins) -> "x")
+  assertEq(
+    schemasIn(r),
+    Vector(
+      ("s", Vector(textSchema)),
+      ("i", Vector(intSchema)),
+      ("l", Vector(longSchema)),
+      ("r", Vector(ParamSchema(RealValue(), "double"))),
+      ("b", Vector(ParamSchema(BoolValue))),
+      ("u", Vector(ParamSchema(TextValue(), "uuid"))),
+    ),
+  )
+
+@test("each built-in type gives its schema as a `ParamType`, and an `Option` that of what it holds")
+builtinParamTypes()
+  assertEq(string.paramSchema(), textSchema)
+  assertEq(int.paramSchema(), intSchema)
+  assertEq(long.paramSchema(), longSchema)
+  assertEq(Option[int].paramSchema(), intSchema)
+  assertEq(Option[SchemaUserId].paramSchema(), userIdSchema)
+  assertEq(Option[Option[long]].paramSchema(), longSchema)
+
+@test("each built-in path input says what its text is, a `*name` parameter any text")
+builtinPathSchemas()
+  val r = router().get("/:i/:l/:s", (i: int, l: long, s: string) -> "x")
+  assertEq(schemaOf(r, "i"), intSchema)
+  assertEq(schemaOf(r, "l"), longSchema)
+  assertEq(schemaOf(r, "s"), textSchema)
+  val others = router().get("/:b/:r/:u", (b: bool, x: real, u: Uuid) -> "x")
+  assertEq(schemaOf(others, "b"), ParamSchema(BoolValue))
+  assertEq(schemaOf(others, "r"), ParamSchema(RealValue(), "double"))
+  assertEq(schemaOf(others, "u"), ParamSchema(TextValue(), "uuid"))
+  assertEq(schemaOf(router().get("/files/*rest", (rest: PathRest) -> "x"), "rest"), textSchema)
+
+data SchemaOwnQuery(
+    user: SchemaUserId,
+    sort: SchemaSort = Newest,
+    code: SchemaCode,
+    ratio: SchemaRatio,
+    note: SchemaNote,
+) derives Query
+
+@test(
+  "a type of the program's own says its range, its closed set, its pattern and its bounds in the query"
+)
+ownQuerySchemas()
+  val r = router().get("/", (q: SchemaOwnQuery) -> "x")
+  assertEq(schemaOf(r, "user"), userIdSchema)
+  assertEq(
+    schemaOf(r, "sort"),
+    ParamSchema(ChoiceValue(["newest", "oldest"]), "", "The order to list in"),
+  )
+  assertEq(
+    schemaOf(r, "code"),
+    ParamSchema(TextValue("^[A-Z]{3}$", Some(3), Some(3))),
+  )
+  assertEq(
+    schemaOf(r, "ratio"),
+    ParamSchema(RealValue(Some(0.0), Some(1.0)), "double"),
+  )
+
+@test("a type of the program's own that says nothing reads any text")
+defaultSchema()
+  assertEq(SchemaNote.paramSchema(), textSchema)
+  assertEq(schemaOf(router().get("/", (q: SchemaOwnQuery) -> "x"), "note"), textSchema)
+
+data SchemaMaybe(
+    user: Option[SchemaUserId],
+    sort: Option[SchemaSort],
+    limit: Option[int],
+) derives Query
+
+@test("an `Option` of a type is not required and has the schema of the type it holds")
+optionSchemas()
+  val r = router().get("/", (q: SchemaMaybe) -> "x")
+  assertEq(r.endpoints()(0).parameters.map(p -> p.required), Vector(false, false, false))
+  assertEq(schemaOf(r, "user"), userIdSchema)
+  assertEq(schemaOf(r, "sort").value, ChoiceValue(["newest", "oldest"]))
+  assertEq(schemaOf(r, "limit"), intSchema)
+
+data SchemaHeaders(
+    @HeaderName("X-User") user: SchemaUserId,
+    region: Option[SchemaCode],
+    retries: int = 3,
+) derives Headers
+
+@test("a header has its type's schema, a header of an `Option` and one with a default too")
+headerSchemas()
+  val r = router().get("/", (h: SchemaHeaders) -> "x")
+  val ps = r.endpoints()(0).parameters
+  assertEq(
+    ps.map(p -> (p.name, p.place)),
+    Vector(("x-user", InHeader), ("region", InHeader), ("retries", InHeader)),
+  )
+  assertEq(schemaOf(r, "x-user"), userIdSchema)
+  assertEq(schemaOf(r, "region"), SchemaCode.paramSchema())
+  assertEq(schemaOf(r, "retries"), intSchema)
+
+// A path input of the program's own that says nothing of its text.
+data SchemaSlug(text: string)
+
+impl Input for SchemaSlug
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[SchemaSlug, StatusError] =
+    string.read(r, param).map(t -> SchemaSlug(t))
+
+@test("a path input of the program's own gives its schema, and one that gives none has no schema")
+ownPathSchemas()
+  val r = router().get("/users/:id/:slug", (id: SchemaUserId, slug: SchemaSlug) -> "x")
+  assertEq(
+    schemasIn(r),
+    Vector(("id", Vector(userIdSchema)), ("slug", Vector.empty[ParamSchema]())),
+  )
+
+data SchemaBoundUser(@Bound id: SchemaUserId, @Bound slug: SchemaSlug) derives RouteData
+
+@test("a route data field read from the path gives its input's schema")
+boundSchemas()
+  val r = router().get("/users/:id/:slug", (d: SchemaBoundUser) -> "x")
+  assertEq(
+    schemasIn(r),
+    Vector(("id", Vector(userIdSchema)), ("slug", Vector.empty[ParamSchema]())),
+  )
+
+@test(
+  "a parameter of a mount prefix has the schema of the input that reads it, and none where none does"
+)
+prefixSchemas()
+  val read = router().mount(
+    "/orgs/:org",
+    router().get("/users/:id", (org: long, id: SchemaUserId) -> "x"),
+  )
+  assertEq(schemasIn(read), Vector(("org", Vector(longSchema)), ("id", Vector(userIdSchema))))
+  val unread = router().mount("/orgs/:org", router().get("/users/:id", (id: SchemaUserId) -> "x"))
+  assertEq(
+    schemasIn(unread),
+    Vector(("org", Vector.empty[ParamSchema]()), ("id", Vector(userIdSchema))),
+  )
+
+data SchemaBoundId(@Bound id: string) derives RouteData
+
+data SchemaLimit(limit: int = 5) derives Query
+
+data SchemaWideLimit(limit: long) derives Query
+
+@test("a parameter read as two types has both schemas, and one read twice as one type has it once")
+twiceReadSchemas()
+  val path = router().get("/:id", (id: SchemaUserId, d: SchemaBoundId) -> "x")
+  assertEq(schemasIn(path), Vector(("id", Vector(userIdSchema, textSchema))))
+  val query = router().get("/", (a: SchemaLimit, b: SchemaWideLimit) -> "x")
+  assertEq(schemasIn(query), Vector(("limit", Vector(intSchema, longSchema))))
+  val same = router().get("/", (a: SchemaLimit, b: SchemaLimit) -> "x")
+  assertEq(schemasIn(same), Vector(("limit", Vector(intSchema))))
+
+@test("a route's own text for a parameter leaves its schema as it is")
+describedKeepsSchema()
+  val r = router().get(
+    "/users/:id",
+    (id: SchemaUserId) -> "x",
+    about = About("A user", parameters = {"id": "Whose page"}),
+  )
+  val p = r.endpoints()(0).parameters(0)
+  assertEq(p.description, "Whose page")
+  assertEq(p.schemas, Vector(userIdSchema))
+
+@test("a raw handler's parameters have no schema")
+rawSchemas()
+  val r = router().get("/users/:id", (req: ServerRequest) -> "x")
+  assertEq(schemasIn(r), Vector(("id", Vector.empty[ParamSchema]())))
+
+// An input that reads a parameter by name and lists it without a schema.
+data SchemaCounted(n: int)
+
+impl Input for SchemaCounted
+  static source() -> Source = FromRequest
+  static read(
+      r: ServerRequest,
+      param: string,
+  ) -> Result[SchemaCounted, StatusError] = Ok(SchemaCounted(0))
+  static parameters() -> Vector[Parameter] = Vector(Parameter("count", InQuery, Vector(), false))
+
+@test("a parameter an input lists without a schema has none")
+listedWithoutSchema()
+  assertEq(
+    schemasIn(router().get("/", (c: SchemaCounted) -> "x")),
+    Vector(("count", Vector.empty[ParamSchema]())),
+  )
+
+@test("a schema made from another with `with` keeps what it does not change")
+schemaWith()
+  val narrowed = long.paramSchema() with {value = IntegerValue(maximum = Some(99))}
+  assertEq(narrowed, ParamSchema(IntegerValue(None, Some(99)), "int64", ""))
+  assertEq(
+    int.paramSchema() with {description = "A count"},
+    ParamSchema(IntegerValue(), "int32", "A count"),
+  )

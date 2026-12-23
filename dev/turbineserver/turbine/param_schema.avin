@@ -1,0 +1,73 @@
+module dev.turbineserver.turbine
+
+// What a parameter's text may be, as the type it is read as says, for a program that writes the
+// route's documentation. A parameter is text, so a schema says which texts its type reads: a whole
+// number, a real, true or false, one of a closed set of texts, or text of a pattern and a length.
+// Turbine checks none of it; the type's `FromParam` decides what reads, and its schema says the same
+// in a vocabulary a describer renders, as the openapi add-on renders it as a JSON Schema.
+
+import avin.net.http.FromParam
+import avin.uuid.Uuid
+
+// The texts a parameter's type reads, as one of five kinds of value.
+data ParamValue
+  // Text matching `pattern`, a regular expression of the ECMAScript dialect that a JSON Schema
+  // writes, anywhere in the text unless it is anchored, and any text where it is empty; of at least
+  // `minLength` and at most `maxLength` characters where they are given.
+  TextValue(pattern: string = "", minLength: Option[int] = None, maxLength: Option[int] = None)
+  // A whole number, written in decimal, from `minimum` to `maximum` where they are given; the
+  // schema's `format` names the size of the type, `int32` or `int64`.
+  IntegerValue(minimum: Option[long] = None, maximum: Option[long] = None)
+  // A number, written in decimal with or without a fraction, from `minimum` to `maximum` where they
+  // are given.
+  RealValue(minimum: Option[real] = None, maximum: Option[real] = None)
+  // `true` or `false`.
+  BoolValue
+  // One of `choices`, exactly as written, and nothing else: a type of a few named values, as an
+  // order `asc` or `desc`.
+  ChoiceValue(choices: Vector[string])
+
+// What a parameter's type reads: its `value`; a `format` naming a well-known form of it, empty where
+// it has none, as `int32` and `int64` name an integer's size and `uuid`, `date`, `date-time` and
+// `email` name forms of text, in the names JSON Schema and OpenAPI give them; and a `description` of
+// what a value of the type is, empty where it has none. A parameter's own text, `@Describe` or
+// `About.parameters`, says what the parameter is for; this says what the type is wherever it is read.
+//
+//   ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user's number")
+//   long.paramSchema() with {value = IntegerValue(minimum = Some(1))}
+data ParamSchema(value: ParamValue, format: string = "", description: string = "")
+
+// A type a query parameter or a header is read as: what reads it, its `FromParam`, and what it reads,
+// its `paramSchema`. Each field of a `Query` or `Headers` type is one. Turbine gives every type
+// `FromParam` reads, and an `Option` of one, which reads what the type it holds does. A type of the
+// program's own says the texts its `parse` reads:
+//
+//   impl ParamType for UserId
+//     static paramSchema() -> ParamSchema = ParamSchema(IntegerValue(minimum = Some(1)), "int64")
+//
+// The schema is asked for only when an endpoint is read, never while a request is served. A type
+// that gives none says it reads any text, which is true of every type and says nothing more.
+trait ParamType: FromParam
+  static paramSchema() -> ParamSchema = ParamSchema(TextValue())
+
+impl ParamType for string
+
+impl ParamType for int
+  static paramSchema() -> ParamSchema = ParamSchema(IntegerValue(), "int32")
+
+impl ParamType for long
+  static paramSchema() -> ParamSchema = ParamSchema(IntegerValue(), "int64")
+
+impl ParamType for real
+  static paramSchema() -> ParamSchema = ParamSchema(RealValue(), "double")
+
+impl ParamType for bool
+  static paramSchema() -> ParamSchema = ParamSchema(BoolValue)
+
+impl ParamType for Uuid
+  static paramSchema() -> ParamSchema = ParamSchema(TextValue(), "uuid")
+
+// A parameter that may be left out reads what the type it holds reads; that it may be left out is
+// the parameter's `required`, not its schema.
+impl[A: ParamType] ParamType for Option[A]
+  static paramSchema() -> ParamSchema = A.paramSchema()

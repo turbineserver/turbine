@@ -10,7 +10,8 @@ import avin.net.http.{FromParam, Handler, Response, ServerRequest}
 import avin.uuid.Uuid
 
 import dev.turbineserver.turbine.{
-  Bound, FromBody, Input, PathRest, Query, Reply, RouteData, router, Source, StatusError
+  Bound, ChoiceValue, FromBody, Input, ParamSchema, ParamType, PathRest, Query, Reply, RouteData,
+  router, Source, StatusError
 }
 
 // A body read as plain text, the way an add-on supplies a body input: `415` for any other type.
@@ -394,6 +395,9 @@ impl FromParam for Order
     "desc" -> Some(Order(true))
     _ -> None
   static kind() -> string = "an order"
+
+impl ParamType for Order
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["asc", "desc"]))
 
 data Ordered(order: Order) derives Query
 

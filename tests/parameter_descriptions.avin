@@ -6,7 +6,8 @@ module tests
 // nothing, which say nothing.
 import dev.turbineserver.turbine.{
   About, Bound, Describe, Endpoint, get, InPath, InQuery, InRest, MalformedPattern, NoLeadingSlash,
-  Parameter, PathRest, Query, RouteData, Router, router, UnknownDescribedParameter
+  Parameter, ParamSchema, PathRest, Query, RouteData, Router, router, TextValue,
+  UnknownDescribedParameter
 }
 
 // Each parameter of `e` as `name=text`, in the order `Endpoint.parameters` lists them.
@@ -31,7 +32,14 @@ describeQueryField()
   assertEq(textsOf(e), Vector("page=The page to show", "size=", "sort=The field to sort by"))
   assertEq(
     e.parameters(0),
-    Parameter("page", InQuery, e.parameters(0).types, false, "The page to show"),
+    Parameter(
+      "page",
+      InQuery,
+      e.parameters(0).types,
+      false,
+      "The page to show",
+      Vector(int.paramSchema()),
+    ),
   )
   assertEq(
     e.signature.get.parameters.map(p -> p.description),
@@ -56,7 +64,16 @@ describeRestField()
   val e = onlyRoute(router().get("/files/*rest", (d: DescribedRestData) -> "x"))
   assertEq(
     e.parameters,
-    Vector(Parameter("rest", InRest, e.parameters(0).types, true, "The file's path")),
+    Vector(
+      Parameter(
+        "rest",
+        InRest,
+        e.parameters(0).types,
+        true,
+        "The file's path",
+        Vector(ParamSchema(TextValue())),
+      )
+    ),
   )
 
 data DescribedNested(@Bound @ Describe("The org") org: string, paging: PagedQuery) derives RouteData
