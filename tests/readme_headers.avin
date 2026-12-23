@@ -1,0 +1,40 @@
+module tests
+
+// The README's `Headers` example: the caller type read from three headers, one named by
+// `@HeaderName`, and the answers and `400`s the README gives for it.
+import avin.net.http.ServerRequest
+import dev.turbineserver.turbine.{get, HeaderName, Headers, InHeader, router}
+
+data Caller(
+    apiKey: string,
+    @HeaderName("X-B3-TraceId") trace: Option[string],
+    maxForwards: int = 10,
+) derives Headers
+
+val callers = router
+  get("/me", (c: Caller) -> s"${c.apiKey} ${c.trace.getOrElse("-")} ${c.maxForwards}")
+
+// What `callers` answers a `GET /me` carrying `headers`.
+private calledWith(headers: Vector[(string, string)]) -> string
+  val response = compiled(callers).handle(ServerRequest("GET", "/me", headers))
+  s"${response.status} ${response.text.trim}"
+
+@test("the README's caller type reads its headers, in any case, and answers the README's 400s")
+readmeHeaders()
+  assertEq(calledWith([("API-Key", "k1"), ("x-b3-traceid", "t9")]), "200 k1 t9 10")
+  assertEq(calledWith([]), "400 the header `api-key` is missing")
+  assertEq(
+    calledWith([("api-key", "k1"), ("Max-Forwards", "many")]),
+    "400 the header `max-forwards` is `many`, which is not an int",
+  )
+  assertEq(
+    calledWith([("api-key", "k1"), ("Max-Forwards", "1"), ("Max-Forwards", "2")]),
+    "400 the header `max-forwards` is `1, 2`, which is not an int",
+  )
+
+@test("the README's caller type describes its headers in lower case")
+readmeHeadersDescribed()
+  val ps = callers.endpoints()(0).parameters
+  assertEq(ps.map(p -> p.name), Vector("api-key", "x-b3-traceid", "max-forwards"))
+  assertEq(ps.map(p -> p.place == InHeader), Vector(true, true, true))
+  assertEq(ps.map(p -> p.required), Vector(true, false, false))

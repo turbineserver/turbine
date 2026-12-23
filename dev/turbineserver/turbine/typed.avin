@@ -9,9 +9,10 @@ module dev.turbineserver.turbine
 // A parameter's type reads it through `Input`. A path input (`long`, `int`, `string`, `bool`,
 // `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's own
 // pattern, by position; any other input reads the rest of the request: a `Query` type the query
-// string, a `RouteData` type every field of one value, the raw `ServerRequest` the whole request, and
-// a body input, which an add-on supplies, the body read whole, and a `BodyStream` the body read as
-// it arrives, its route streaming its body. The result answers through `Reply`.
+// string, a `Headers` type the request's headers, a `RouteData` type every field of one value, the
+// raw `ServerRequest` the whole request, and a body input, which an add-on supplies, the body read
+// whole, and a `BodyStream` the body read as it arrives, its route streaming its body. The result
+// answers through `Reply`.
 //
 // A handler that does not fit its route's pattern is a `RouteError` of `compile`, never a surprise
 // at request time; a value that does not read as its type answers `400` naming it, rendered by the
@@ -218,6 +219,112 @@ class QueryReader(
     Some(v) -> Ok(v)
     None -> Err(Missing("query parameter", f.name))
 
+// A type read from the request's headers: one field per header, each read as its type's `FromParam`
+// says, as a `Query` type's fields are read from the query. A field reads the header its
+// `@HeaderName` names, or else the one its own name spells with a hyphen before each word,
+// `requestId` reading `Request-Id`. Header names are compared without regard to case, as RFC 9110
+// § 5.1 has them, and a type says each in lower case. A header given more than once is read as one
+// value, its values joined by `, ` in the order they came, as RFC 9110 § 5.3 combines them. A field the
+// request does not give takes its default; without one it is `None` where it is an `Option`, or what
+// its type's `whenMissing` says, and otherwise a `400`. A value that does not read as its field's type
+// is a `400` naming it.
+//
+//   data Tracing(requestId: Option[string], @HeaderName("X-B3-TraceId") trace: string) derives Headers
+//
+// The headers that frame the message or manage the connection, `Content-Length`, `Transfer-Encoding`,
+// `Trailer`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE` and `Upgrade`, are the server's, and
+// a field reading one is a `HeaderOfTheServer` problem of `compile`, as a name that is not a token is
+// a `NotAHeaderName` one. Every other header may be read, `Host`, `Content-Type` and `Authorization`
+// among them, and is described as read.
+trait Headers: Input
+
+derive Headers for T
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[T, StatusError] =
+    T.build(HeaderReader(r.headers, 0)).mapErr(e -> StatusError.from(e))
+  static problems() -> Vector[HandlerProblem] =
+    T.walkShape(HeaderCheck(T.shape().name, Vector())).problems
+  static parameters() -> Vector[Parameter] =
+    T.walkShape(HeaderDescriber(Vector())).parameters
+
+// Names the header a `Headers` type's field reads, in any case, where its own name does not spell it.
+//
+//   data Tracing(@HeaderName("X-B3-TraceId") trace: string) derives Headers
+data HeaderName(name: string)
+impl Annotation for HeaderName
+
+// The header the `Headers` field `f` reads, in lower case: the one its `@HeaderName` names, or else
+// its own name with a hyphen before each upper-case letter that follows a lower-case one or a digit.
+private headerOf(f: FieldShape) -> string = f.annotation[HeaderName]() match
+  Some(h) -> h.name.toLower
+  None -> hyphenated(f.name)
+
+// `name` in lower case, with a hyphen before each upper-case letter that follows a lower-case one or a
+// digit: `xRequestID` is `x-request-id`.
+private hyphenated(name: string) -> string
+  var out = ""
+  var after = false
+  for c in name.chars
+    if c.isUpper and after then out += "-"
+    out += c.toLower.toString()
+    after = c.isLower or c.isDigit
+  out
+
+// The headers that frame the message or belong to the connection, which the server reads and a
+// handler is never given to read, in lower case.
+private val serverHeaders: Vector[string] = Vector(
+  "connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer",
+  "transfer-encoding", "upgrade",
+)
+
+// The values of every header of `name` in `given`, compared without regard to case, joined by `, `
+// in the order they came; `None` where there is none.
+private headerValue(given: Vector[(string, string)], name: string) -> Option[string]
+  val values = given.filter(h -> h.0.equalsIgnoreCase(name)).map(h -> h.1)
+  if values.isEmpty then None else Some(values.mkString(", "))
+
+// Supplies a `Headers` type's fields from a request's headers, in the order the fields are declared;
+// `Headers`'s template builds with it.
+class HeaderReader(
+    private val given: Vector[(string, string)],
+    private var at: int,
+): ShapeBuilder[ParamError]
+  override variant(t: TypeShape) -> Result[int, ParamError] = Ok(0)
+
+  override next(v: VariantShape) -> Result[Option[int], ParamError]
+    while at < v.fieldCount
+      val i = at
+      at += 1
+      if headerValue(given, headerOf(v.fields(i))).isDefined then return Ok(Some(i))
+    Ok(None)
+
+  override duplicate(f: FieldShape) -> ParamError = Invalid("header", headerOf(f), "", "given once")
+
+  field[F: FromParam](f: FieldShape) -> Result[F, ParamError]
+    val name = headerOf(f)
+    val text = headerValue(given, name).get
+    F.parse(text) match
+      Some(v) -> Ok(v)
+      None -> Err(Invalid("header", name, text, F.kind()))
+
+  missing[F: FromParam](f: FieldShape) -> Result[F, ParamError] = F.whenMissing() match
+    Some(v) -> Ok(v)
+    None -> Err(Missing("header", headerOf(f)))
+
+// What is wrong with a `Headers` type's fields, gathered field by field: a header name that is not a
+// token, or a header that is the server's. `Headers`'s template walks with it.
+class HeaderCheck(private val owner: string, val problems: Vector[HandlerProblem]): ShapeTypeVisitor
+  override variant(v: VariantShape) -> HeaderCheck = self
+
+  field[F: FromParam](f: FieldShape) -> HeaderCheck
+    val name = headerOf(f)
+    if not isToken(name) then HeaderCheck(owner, problems :+ NotAHeaderName(owner, f.name, name))
+    else if serverHeaders.contains(name) then HeaderCheck(
+      owner,
+      problems :+ HeaderOfTheServer(owner, f.name, name),
+    )
+    else self
+
 // Marks a `RouteData` field read from the route parameter of the field's name.
 object Bound: Annotation
 
@@ -366,6 +473,11 @@ data HandlerProblem
   BufferedAndStreamed
   // The handler reads the body as it arrives in `count` inputs, which would share one body.
   StreamedTwice(count: int)
+  // The field `field` of the headers type `owner` reads `header`, which is not a header name.
+  NotAHeaderName(owner: string, field: string, header: string)
+  // The field `field` of the headers type `owner` reads `header`, which frames the message or manages
+  // the connection, and which the server reads.
+  HeaderOfTheServer(owner: string, field: string, header: string)
 
 impl HandlerProblem
   // A phrase saying what is wrong.
@@ -394,6 +506,16 @@ impl HandlerProblem
     ) -> s"the field `$field` of `$owner` is marked `@Bound` but is not read from the path"
     BufferedAndStreamed -> "its handler reads the body both whole and as it arrives"
     StreamedTwice(count) -> s"its handler reads the body as it arrives in $count inputs"
+    NotAHeaderName(
+      owner,
+      field,
+      header,
+    ) -> s"the field `$field` of `$owner` reads `$header`, which is not a header name"
+    HeaderOfTheServer(
+      owner,
+      field,
+      header,
+    ) -> s"the field `$field` of `$owner` reads the header `$header`, which frames the message or manages the connection and is the server's"
 
 impl Display for HandlerProblem
   display(out: Writer, spec: FormatSpec) = out.writeField(message, spec)

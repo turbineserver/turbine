@@ -24,6 +24,7 @@ private shown(p: Parameter) -> string
     InPath -> "path"
     InRest -> "rest"
     InQuery -> "query"
+    InHeader -> "header"
   s"$place ${p.name}${if p.required then "" else "?"}: ${p.types.map(t -> t.text()).mkString(" & ")}".trim
 
 private parametersOf(e: Endpoint) -> string = e.parameters.map(shown).mkString(", ")

@@ -2,7 +2,8 @@ module dev.turbineserver.turbine
 
 // What a router says of its routes, for a program that writes their documentation, makes a client of
 // them or lists them. Each of `Router.endpoints()` gives the text its author attached, `about`; the
-// parameters its full pattern binds and its handler reads from the query, `parameters`; and for a
+// parameters its full pattern binds and its handler reads from the query and the headers,
+// `parameters`; and for a
 // typed handler the body it reads and the answers it gives, `signature`:
 //
 //   for e in app.endpoints()
@@ -18,7 +19,8 @@ import avin.net.http.FromParam
 // groups it belongs to, a name a program may know it by, and a text for each of its parameters it
 // names, each empty where not given. Turbine gives them back as written and checks none of them but
 // the names in `parameters`: each must be a parameter of the route, one its full pattern binds or its
-// handler reads from the query, or `compile` reports `UnknownDescribedParameter`. A text given here
+// handler reads from the query or the headers, a header's name in any case, or `compile` reports
+// `UnknownDescribedParameter`. A text given here
 // stands for every parameter of its name, in place of one the handler's types give. A verb's `about`
 // takes one, or the summary alone:
 //
@@ -33,7 +35,7 @@ data About(
     parameters: Map[string, string] = Map.empty[string, string](),
 )
 
-// Describes the parameter that the field of a `Query` or `RouteData` type it marks reads, for every
+// Describes the parameter that the field of a `Query`, `Headers` or `RouteData` type it marks reads, for every
 // route whose handler reads the type. A route's `About.parameters` may give its own text instead.
 //
 //   data Paging(@Describe("The page to show, from 1") page: int = 1) derives Query
@@ -62,6 +64,13 @@ data Place
   InRest
   // The query string.
   InQuery
+  // A header of the request, named in lower case.
+  InHeader
+
+// Whether the text `key` of `About.parameters` names `p`: a header's name compared without regard to
+// case, as RFC 9110 compares header names, and any other exactly.
+private names(key: string, p: Parameter) -> bool =
+  if p.place == InHeader then key.equalsIgnoreCase(p.name) else key == p.name
 
 // A parameter of a route: its name, where it is read from, the types it is read as, and whether a
 // request must give it, as it must a path parameter and a query parameter without a default. `types`
@@ -202,8 +211,9 @@ class Signature private (private val told: @sendable () -> Told): Sendable
 impl Endpoint
   // The route's parameters, each once: every one its full pattern binds, those of the prefixes it is
   // mounted under included, in the pattern's order, and then those a typed handler reads from the
-  // query. A raw handler's have no types. Each is described by the route's `About.parameters` text of
-  // its name where there is one, and otherwise as the handler's types describe it.
+  // query and the headers, in the order it first reads them. A raw handler's have no types. Each is
+  // described by the route's `About.parameters` text of its name where there is one, a header's name
+  // compared without regard to case, and otherwise as the handler's types describe it.
   parameters -> Vector[Parameter]
     val read = signature.map(s -> s.parameters).getOrElse(Vector.empty[Parameter]())
     val segs = parsed(pattern).ok.getOrElse(Vector.empty[Seg]())
@@ -214,8 +224,9 @@ impl Endpoint
       Parameter(name, place, same.flatMap(p -> p.types), true, firstDescription(same))
     )
     val given = about.map(a -> a.parameters).getOrElse(Map.empty[string, string]())
-    (bound ++ read.filter(p -> p.place == InQuery)).map(p ->
-      Parameter(p.name, p.place, p.types, p.required, given.getOrElse(p.name, p.description))
+    (bound ++ read.filter(p -> p.place == InQuery or p.place == InHeader)).map(p ->
+      val text = given.keys.toVector.sorted.find(k -> names(k, p)).map(k -> given(k))
+      Parameter(p.name, p.place, p.types, p.required, text.getOrElse(p.description))
     )
 
 // The names `e.about` gives a text in `parameters` for that are not among the route's parameters, in
@@ -223,8 +234,8 @@ impl Endpoint
 private unknownDescribed(e: Endpoint) -> Vector[string]
   val given = e.about.map(a -> a.parameters.keys.toVector).getOrElse(Vector.empty[string]())
   if given.isEmpty or parsed(e.pattern).ok.isEmpty then return Vector.empty[string]()
-  val names = e.parameters.map(p -> p.name)
-  given.filter(n -> not names.contains(n)).sorted
+  val ps = e.parameters
+  given.filter(k -> not ps.exists(p -> names(k, p))).sorted
 
 // Gathers what a `RouteData` type's fields say of what they read, field by field; `RouteData`'s
 // template walks with it.
@@ -261,3 +272,16 @@ class QueryDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
     val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
     val required = not f.hasDefault and F.whenMissing().isEmpty
     QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required, describedAs(f)))
+
+// The headers a `Headers` type's fields read, gathered field by field, each named in lower case as it
+// is read: one is required where it has neither a default nor a value for its absence, and an `Option`
+// is listed as the type it holds. `Headers`'s template walks with it.
+class HeaderDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
+  override variant(v: VariantShape) -> HeaderDescriber = self
+
+  field[F: FromParam](f: FieldShape) -> HeaderDescriber
+    val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
+    val required = not f.hasDefault and F.whenMissing().isEmpty
+    HeaderDescriber(
+      parameters :+ Parameter(headerOf(f), InHeader, Vector(read), required, describedAs(f))
+    )

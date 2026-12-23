@@ -1,0 +1,310 @@
+module tests
+
+// Typed request headers: a `Headers` type's fields read from the request's headers by a name compared
+// without regard to case, required, optional, defaulted and of a type of the program's own; a header
+// given twice read as its values joined; the `400` for a missing or bad value; the names a field's own
+// name spells and the ones `@HeaderName` gives; the headers the server keeps for itself refused by
+// `compile`; and how `Router.endpoints()` describes each as `InHeader`.
+
+import avin.net.http.{FromParam, ServerRequest}
+
+import dev.turbineserver.turbine.{
+  About, Bound, Describe, HeaderName, HeaderOfTheServer, Headers, InHeader, InPath, InQuery,
+  NotAHeaderName, Parameter, Query, RouteData, Router, router, RouteTable, UnknownDescribedParameter
+}
+
+import dev.turbineserver.turbine.testing.TestClient
+
+// The status and body `table` answers a `GET /` carrying `headers`.
+private heard(table: RouteTable, headers: Vector[(string, string)]) -> string
+  val response = table.handle(ServerRequest("GET", "/", headers))
+  s"${response.status} ${response.text.trim}"
+
+// Each parameter of the one route of `r` as `place name: types`, `?` after the name of one a request
+// may leave out, then `=` and its description where it has one.
+private described(r: Router) -> Vector[string]
+  assertEq(r.endpoints().length, 1)
+  r.endpoints()(0).parameters.map(p ->
+    val place = if p.place == InHeader then "header" else if p.place == InQuery then "query" else "path"
+    val opt = if p.required then "" else "?"
+    val text = if p.description.isEmpty then "" else s" = ${p.description}"
+    s"$place ${p.name}$opt: ${p.types.map(t -> t.text()).mkString(" & ")}$text"
+  )
+
+data Traced(requestId: string, limit: int = 10, tenant: Option[string]) derives Headers
+
+private val traced: RouteTable = compiled(
+  router().get("/", (t: Traced) -> s"${t.requestId} ${t.limit} ${t.tenant}")
+)
+
+@test("a required header is read; a request without it is a 400 naming it in lower case")
+requiredHeader()
+  assertEq(heard(traced, [("Request-Id", "r1")]), "200 r1 10 None")
+  assertEq(heard(traced, []), "400 the header `request-id` is missing")
+  assertEq(heard(traced, [("Limit", "3")]), "400 the header `request-id` is missing")
+
+@test("an `Option` header is `None` where it is left out, and a defaulted one takes its default")
+optionalHeader()
+  assertEq(heard(traced, [("Request-Id", "r1"), ("Tenant", "acme")]), "200 r1 10 Some(acme)")
+  assertEq(heard(traced, [("Request-Id", "r1"), ("Limit", "3")]), "200 r1 3 None")
+  assertEq(heard(traced, [("Request-Id", "r1"), ("Tenant", "")]), "200 r1 10 Some()")
+
+@test("a header whose value does not read as its field's type is a 400 naming it and the value")
+badHeader()
+  assertEq(
+    heard(traced, [("Request-Id", "r1"), ("Limit", "many")]),
+    "400 the header `limit` is `many`, which is not an int",
+  )
+  assertEq(
+    heard(traced, [("Request-Id", "r1"), ("Limit", "")]),
+    "400 the header `limit` is ``, which is not an int",
+  )
+
+data OptionalLimit(limit: Option[int]) derives Headers
+
+@test("a bad value of an `Option` header is a 400, not `None`")
+badOptionalHeader()
+  val table = compiled(router().get("/", (o: OptionalLimit) -> s"${o.limit}"))
+  assertEq(heard(table, []), "200 None")
+  assertEq(heard(table, [("limit", "4")]), "200 Some(4)")
+  assertEq(heard(table, [("limit", "x")]), "400 the header `limit` is `x`, which is not an int")
+
+@test("a header's name is compared without regard to case")
+caseInsensitiveHeader()
+  assertEq(heard(traced, [("REQUEST-ID", "a")]), "200 a 10 None")
+  assertEq(heard(traced, [("request-id", "b")]), "200 b 10 None")
+  assertEq(heard(traced, [("rEqUeSt-Id", "c"), ("LIMIT", "2")]), "200 c 2 None")
+
+@test("a header given more than once is read as its values joined by `, `, in the order they came")
+repeatedHeader()
+  assertEq(heard(traced, [("Request-Id", "a"), ("request-id", "b")]), "200 a, b 10 None")
+  assertEq(
+    heard(traced, [("Request-Id", "a"), ("Limit", "1"), ("LIMIT", "2")]),
+    "400 the header `limit` is `1, 2`, which is not an int",
+  )
+
+data Spelled(
+    xRequestID: string = "-",
+    contentMD5: string = "-",
+    dnt: string = "-",
+    x2Factor: string = "-",
+    @HeaderName("X-B3-TraceId") trace: string = "-",
+) derives Headers
+
+@test(
+  "a field reads the header its name spells, a hyphen before each word, or the one `@HeaderName` names"
+)
+spelledNames()
+  val table = compiled(
+    router().get(
+      "/",
+      (s: Spelled) -> s"${s.xRequestID} ${s.contentMD5} ${s.dnt} ${s.x2Factor} ${s.trace}",
+    )
+  )
+  assertEq(
+    heard(
+      table,
+      [
+        ("X-Request-Id", "a"),
+        ("Content-MD5", "b"),
+        ("DNT", "1"),
+        ("X2-Factor", "c"),
+        ("x-b3-traceid", "t"),
+      ],
+    ),
+    "200 a b 1 c t",
+  )
+  assertEq(heard(table, [("Trace", "no")]), "200 - - - - -")
+  assertEq(
+    described(router().get("/", (s: Spelled) -> "x")),
+    Vector(
+      "header x-request-id?: string", "header content-md5?: string", "header dnt?: string",
+      "header x2-factor?: string", "header x-b3-traceid?: string"
+    ),
+  )
+
+// A header type of the program's own with a value for its absence.
+data Priority(level: int)
+
+impl Missable for Priority
+  static whenMissing() -> Option[Priority] = Some(Priority(3))
+
+impl FromParam for Priority
+  static parse(text: string) -> Option[Priority] = text.toIntOption().filter(n -> 0 <= n <= 7).map(
+    n -> Priority(n)
+  )
+  static kind() -> string = "a priority from 0 to 7"
+
+data Prioritized(priority: Priority) derives Headers
+
+@test(
+  "a header of a type with a value for its absence takes it, and the type's kind names a bad one"
+)
+missableHeader()
+  val table = compiled(router().get("/", (p: Prioritized) -> s"${p.priority.level}"))
+  assertEq(heard(table, []), "200 3")
+  assertEq(heard(table, [("Priority", "0")]), "200 0")
+  assertEq(
+    heard(table, [("Priority", "9")]),
+    "400 the header `priority` is `9`, which is not a priority from 0 to 7",
+  )
+  assertEq(
+    described(router().get("/", (p: Prioritized) -> "x")),
+    Vector("header priority?: Priority"),
+  )
+
+data Lengthy(contentLength: long) derives Headers
+
+data Chunky(@HeaderName("Transfer-Encoding") te: string) derives Headers
+
+data Hopping(connection: Option[string], upgrade: string = "") derives Headers
+
+data Spaced(@HeaderName("X Id") id: string) derives Headers
+
+data Empty(@HeaderName("") id: string) derives Headers
+
+@test("a field reading a header the server keeps for itself, or no header name, does not compile")
+refusedHeaders()
+  assertEq(
+    problemsOf(router().get("/", (l: Lengthy) -> "x")),
+    "the route GET `/` does not fit its handler: the field `contentLength` of `Lengthy` reads the header `content-length`, which frames the message or manages the connection and is the server's",
+  )
+  assertEq(
+    problemsOf(router().get("/", (c: Chunky) -> "x")),
+    "the route GET `/` does not fit its handler: the field `te` of `Chunky` reads the header `transfer-encoding`, which frames the message or manages the connection and is the server's",
+  )
+  assertEq(
+    problemsOf(router().get("/", (s: Spaced) -> "x")),
+    "the route GET `/` does not fit its handler: the field `id` of `Spaced` reads `x id`, which is not a header name",
+  )
+  assertEq(
+    problemsOf(router().get("/", (e: Empty) -> "x")),
+    "the route GET `/` does not fit its handler: the field `id` of `Empty` reads ``, which is not a header name",
+  )
+  assertEq(
+    Hopping.problems(),
+    Vector(
+      HeaderOfTheServer("Hopping", "connection", "connection"),
+      HeaderOfTheServer("Hopping", "upgrade", "upgrade"),
+    ),
+  )
+  assertEq(Spaced.problems(), Vector(NotAHeaderName("Spaced", "id", "x id")))
+
+data Hosted(
+    host: string,
+    authorization: Option[string],
+    contentType: Option[string],
+) derives Headers
+
+@test(
+  "headers the server reads but does not keep, `Host` and `Content-Type` among them, may be read"
+)
+sharedHeaders()
+  val table = compiled(
+    router().get("/", (h: Hosted) -> s"${h.host} ${h.authorization} ${h.contentType}")
+  )
+  assertEq(
+    heard(table, [("Host", "api.example"), ("Authorization", "Bearer t"), ("Content-Type", "a/b")]),
+    "200 api.example Some(Bearer t) Some(a/b)",
+  )
+  assertEq(
+    described(router().get("/", (h: Hosted) -> "x")),
+    Vector("header host: string", "header authorization?: string", "header content-type?: string"),
+  )
+
+data Paged(page: int = 1) derives Query
+
+data Keyed(@Describe("The caller's key") apiKey: string, page: int = 0) derives Headers
+
+@test(
+  "a headers type's fields are described as header parameters after the path's, in reading order"
+)
+describedHeaders()
+  val r = router().get("/users/:id", (id: long, p: Paged, k: Keyed) -> "x")
+  assertEq(
+    described(r),
+    Vector(
+      "path id: long",
+      "query page?: int",
+      "header api-key: string = The caller's key",
+      "header page?: int",
+    ),
+  )
+  val signature = r.endpoints()(0).signature.get.parameters
+  assertEq(
+    signature(2),
+    Parameter("api-key", InHeader, signature(2).types, true, "The caller's key"),
+  )
+  assertEq(signature.map(p -> p.place), Vector(InPath, InQuery, InHeader, InHeader))
+
+data KeyedWide(apiKey: Option[long]) derives Headers
+
+@test(
+  "a header read twice is listed once, with each type, required where either reading requires it"
+)
+describedHeaderTwice()
+  assertEq(
+    described(router().get("/", (a: Keyed, b: KeyedWide) -> "x")),
+    Vector("header api-key: string & long = The caller's key", "header page?: int"),
+  )
+  assertEq(
+    described(router().get("/", (b: KeyedWide, c: KeyedWide) -> "x")),
+    Vector("header api-key?: long"),
+  )
+
+data Member(@Bound org: string, keyed: Keyed) derives RouteData
+
+@test("a headers type inside route data is read through it and describes its headers")
+nestedHeaders()
+  val r = router().get("/orgs/:org", (m: Member) -> s"${m.org} ${m.keyed.apiKey}")
+  assertEq(
+    described(r),
+    Vector("path org: string", "header api-key: string = The caller's key", "header page?: int"),
+  )
+  val table = compiled(r)
+  assertEq(
+    table.handle(ServerRequest("GET", "/orgs/acme", [("API-Key", "k")])).text.trim,
+    "acme k",
+  )
+  assertEq(
+    table.handle(ServerRequest("GET", "/orgs/acme")).text.trim,
+    "the header `api-key` is missing",
+  )
+
+@test("`About.parameters` describes a header by its name in any case")
+describedByAbout()
+  val r = router().get(
+    "/",
+    (k: Keyed) -> "x",
+    about = About(parameters = {"Page": "Which page", "API-KEY": "Yours"}),
+  )
+  assertEq(described(r), Vector("header api-key: string = Yours", "header page?: int = Which page"))
+  assertEq(problemsOf(r), "compiles")
+
+@test("a name in `About.parameters` that is no header, in any case, does not compile")
+describedUnknownHeader()
+  val r = router().get("/", (k: Keyed) -> "x", about = About(parameters = {"X-Api-Key": "No"}))
+  r.compile() match
+    Ok(_) -> fail("compiled")
+    Err(problems) -> assertEq(problems, Vector(UnknownDescribedParameter("GET", "/", "X-Api-Key")))
+
+data PageHeader(page: Option[int]) derives Headers
+
+@test("a query parameter and a header of one name are two, read and described apart")
+headerAndQueryOfOneName()
+  val r = router().get("/", (q: Paged, h: PageHeader) -> s"${q.page} ${h.page}")
+  assertEq(described(r), Vector("query page?: int", "header page?: int"))
+  val table = compiled(r)
+  assertEq(
+    table.handle(ServerRequest("GET", "/?page=2", [("Page", "5")])).text.trim,
+    "2 Some(5)",
+  )
+
+@test("a served request's headers are read as an in-process one's are")
+servedHeaders()
+  for client in [TestClient(traced), TestClient.served(traced)]
+    defer client.close()
+    assertEq(client.request("GET", "/").header("request-ID", "s").send().text.trim, "s 10 None")
+    val bad = client.request("GET", "/").header("Request-Id", "s").header("Limit", "z").send()
+    assertEq(s"${bad.status}", "400")
+    assertEq(client.get("/").status, 400)

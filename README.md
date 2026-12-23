@@ -99,6 +99,8 @@ Other inputs take no position:
 - A type that `derives Query` reads its fields from the query string by name, a field the query does
   not give taking its default: `data Page(page: int = 1, size: int = 20) derives Query`. An `Option`
   field without a default is `None` where the query leaves it out.
+- A type that `derives Headers` reads its fields from the request's headers the same way (see
+  **Headers** below).
 - A body input reads the body. Core has no body codec of its own: an add-on supplies one by
   implementing `Input` with the source `FromBody`, decoding `r.body` or answering the `StatusError`
   a client gets where it cannot (`400`, `415`), which the router's error format renders.
@@ -113,6 +115,36 @@ val renames = router
   put("/orgs/:org/users/:id", (r: Rename) -> s"${r.org} ${r.id} page ${r.page.page}")
 ```
 
+**Headers.** A type that `derives Headers` reads one request header per field, each read as its
+type reads a query parameter. A field reads the header its name spells with a hyphen before each
+word, `requestId` reading `Request-Id`, or the one its `@HeaderName` names where its name cannot
+spell it:
+
+```avin
+data Caller(
+    apiKey: string,
+    @HeaderName("X-B3-TraceId") trace: Option[string],
+    maxForwards: int = 10,
+) derives Headers
+
+val callers = router
+  get("/me", (c: Caller) -> s"${c.apiKey} ${c.trace.getOrElse("-")} ${c.maxForwards}")
+```
+
+A request with `API-Key: k1` and `x-b3-traceid: t9` answers `k1 t9 10`. Names are compared without
+regard to case, as RFC 9110 has them, and are said in lower case: a request without `api-key` is a
+`400` saying ``the header `api-key` is missing``, and `Max-Forwards: many` one saying ``the header
+`max-forwards` is `many`, which is not an int``. A header given more than once is read as its values
+joined by `, `, in the order they came, as RFC 9110 combines them, so `Max-Forwards` given twice does
+not read as an int. A `Headers` type nests in route data as a `Query` type does.
+
+The headers that frame the message or manage the connection, `Content-Length`, `Transfer-Encoding`,
+`Trailer`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE` and `Upgrade`, are the server's: a
+field reading one is a `HeaderOfTheServer` problem of `compile`, and a `@HeaderName` that is not a
+header name a `NotAHeaderName` one. Every other header may be read, `Host`, `Content-Type`,
+`Accept` and `Authorization` among them, and is described as read (see
+[Describing routes](#describing-routes)).
+
 **Replies.** A `Response` answers as it is, a `string` is `200` with it as plain text, `unit` is
 `204`, an `Option` is its value's reply or `404`, a `StatusError` is that error, and a
 `Result[T, E]` whose sides are both replies answers with whichever it holds, so a handler answering
@@ -121,7 +153,8 @@ val renames = router
 **Errors.** A handler that does not fit its pattern is a `RouteError` from `compile`, before the
 router serves: more path inputs than the pattern binds, a parameter no input reads, a single-segment
 type at a `*name` parameter or `PathRest` at a `:name` one, a route data field naming a parameter the
-route does not bind, a path field without `@Bound` or a `@Bound` field not read from the path. A
+route does not bind, a path field without `@Bound` or a `@Bound` field not read from the path, a
+header field reading a header of the server's or a name that is no header's. A
 value that does not read as its type is answered `400` naming it at request time, never a trap:
 ``the route parameter `id` is `abc`, which is not a long``.
 
@@ -462,7 +495,7 @@ A router can say what its routes are, for a program that writes their documentat
 of them. Every verb, in both forms, takes a text for the route as `about`: a summary alone, or an
 `About` with a longer `description`, `tags` and a `name` too. Turbine gives the text back as written.
 
-Each parameter can be described as well. A field of a `Query` or `RouteData` type says what its
+Each parameter can be described as well. A field of a `Query`, `Headers` or `RouteData` type says what its
 parameter is with `@Describe`, for every route that reads the type; a route's `About` describes any of
 its parameters by name in `parameters`, which a handler reading plain values such as `id: long` needs.
 A name there that is not a parameter of the route is an error `compile` reports,
@@ -503,11 +536,17 @@ people.endpoints().map(line)
 ```
 
 - `parameters` are the route's parameters, each listed once: those its full pattern binds, its mount
-  prefixes included, then those its handler reads from the query. Each has its `name`, its `place`
-  (`InPath`, `InRest` for a `*name` parameter, `InQuery`), the `types` it is read as, whether it is
-  `required`, as a query parameter without a default is, and its `description`, empty where nothing
-  describes it. `types` holds one type unless a handler reads the parameter several times as different
-  ones, and none where nothing reads it.
+  prefixes included, then those its handler reads from the query and the headers, in the order it
+  first reads them. Each has its `name`, its `place` (`InPath`, `InRest` for a `*name` parameter,
+  `InQuery`, `InHeader`), the `types` it is read as, whether it is `required`, as a query parameter
+  or a header without a default is, and its `description`, empty where nothing describes it. `types`
+  holds one type unless a handler reads the parameter several times as different ones, and none where
+  nothing reads it.
+- A header's `name` is in lower case, the form HTTP/2 and HTTP/3 send, whatever case a
+  `@HeaderName` wrote it in, so one header read by two types is one parameter; `About.parameters`
+  names a header in any case. Every header a handler reads is listed, `Accept`, `Content-Type` and
+  `Authorization` too: a writer of OpenAPI leaves those three out of its parameters, as OpenAPI 3.1
+  has it, since its request body, responses and security schemes say them.
 - A parameter described more than once takes one text: the route's `About.parameters` text of its
   name where there is one, since it is written for that route alone, and otherwise the first
   `@Describe` text among the fields that read it, in the order the handler reads them.
