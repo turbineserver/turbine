@@ -196,11 +196,11 @@ replies()
 tooMany()
   assertEq(
     problemsOf(router().get("/users/:id", (id: long, post: long) -> "x")),
-    "the route GET `/users/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path",
+    "the route GET `/users/:id` does not fit its handler: its full pattern binds 1 parameter and its handler takes 2 from the path",
   )
   assertEq(
     problemsOf(router().get("/users", (id: long) -> "x")),
-    "the route GET `/users` does not fit its handler: its pattern binds 0 parameters and its handler takes 1 from the path",
+    "the route GET `/users` does not fit its handler: its full pattern binds 0 parameters and its handler takes 1 from the path",
   )
 
 @test("a handler leaving one of its pattern's parameters unread is refused at compile")
@@ -240,7 +240,7 @@ allProblems()
     .get("/c", say("c"))
   assertEq(
     problemsOf(r),
-    "the route GET `/a/:id` does not fit its handler: its handler does not read the parameter `id`; the route GET `/b` does not fit its handler: its pattern binds 0 parameters and its handler takes 1 from the path; the route GET `/c` is declared more than once",
+    "the route GET `/a/:id` does not fit its handler: its handler does not read the parameter `id`; the route GET `/b` does not fit its handler: its full pattern binds 0 parameters and its handler takes 1 from the path; the route GET `/c` is declared more than once",
   )
 
 @test("a `*name` parameter is read by `PathRest`: all of the rest, none of it, its segments")

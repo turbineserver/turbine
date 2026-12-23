@@ -26,17 +26,22 @@ import avin.time.{Duration, seconds}
 // place, calling the one it was given or answering without it.
 type Middleware = @sendable (Handler) -> Handler
 
-// A route as a router declares it, its pattern relative to wherever the router is mounted, whether it
-// streams its body, for a typed handler what it reads, which `compile` checks against the pattern, and
-// what its types say of it, and the text its author attached.
+// A route as a router declares it, its pattern relative to wherever the router is mounted, how it is
+// answered, whether it streams its body, and the text its author attached.
 private data Declared(
     method: string,
     pattern: string,
-    handler: Handler,
+    answered: Answering,
     streams: bool,
-    typed: Option[Typed],
     about: Option[About],
 )
+
+// How a declared route is answered: by a raw handler, the same wherever its router is mounted, or by
+// a typed one, made into a handler where the route is placed, since its full pattern decides which
+// parameter each path input reads, and checked against that pattern by `compile`.
+private data Answering
+  Raw(handler: Handler)
+  ByTypes(typed: Typed)
 
 // A router mounted under `prefix`, answering only requests for a host `host` matches where it
 // gives a host pattern, as written.
@@ -121,7 +126,7 @@ class Router private (
   // matches `pattern`, which begins with `/`. `about` is the text describing the route that its
   // `Endpoint` gives back, a summary or an `About`, as it is for every verb.
   route(method: string, pattern: string, handler: Handler, about: string | About = "") -> Router =
-    declaring(Declared(method, pattern, handler, false, None, attached(about)))
+    declaring(Declared(method, pattern, Raw(handler), false, attached(about)))
 
   // The router with a route for `method` whose request body is streamed: the server calls `handler`
   // once the request's head is read, the body still on the connection, and `handler` reads it
@@ -135,12 +140,12 @@ class Router private (
       handler: Handler,
       about: string | About = "",
   ) -> Router =
-    declaring(Declared(method, pattern, handler, true, None, attached(about)))
+    declaring(Declared(method, pattern, Raw(handler), true, attached(about)))
 
   // The router with a route for `method` answered by a typed handler, streaming its body where the
   // handler reads it as it arrives.
   private typedRoute(method: string, pattern: string, t: Typed, about: string | About) -> Router =
-    declaring(Declared(method, pattern, t.handler, t.reads.streams, Some(t), attached(about)))
+    declaring(Declared(method, pattern, ByTypes(t), t.reads.streams, attached(about)))
 
   // The router with the route `d` after those it has.
   private declaring(d: Declared) -> Router = Router(
@@ -208,166 +213,166 @@ class Router private (
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("GET", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("GET", pattern, typed(h), about)
   get[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("GET", pattern, typed(pattern, h), about)
+    typedRoute("GET", pattern, typed(h), about)
   get[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("GET", pattern, typed(pattern, h), about)
+    typedRoute("GET", pattern, typed(h), about)
   get[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("GET", pattern, typed(pattern, h), about)
+    typedRoute("GET", pattern, typed(h), about)
 
   post[O: Reply](
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("POST", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("POST", pattern, typed(h), about)
   post[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("POST", pattern, typed(pattern, h), about)
+    typedRoute("POST", pattern, typed(h), about)
   post[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("POST", pattern, typed(pattern, h), about)
+    typedRoute("POST", pattern, typed(h), about)
   post[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("POST", pattern, typed(pattern, h), about)
+    typedRoute("POST", pattern, typed(h), about)
 
   put[O: Reply](
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("PUT", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("PUT", pattern, typed(h), about)
   put[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PUT", pattern, typed(pattern, h), about)
+    typedRoute("PUT", pattern, typed(h), about)
   put[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PUT", pattern, typed(pattern, h), about)
+    typedRoute("PUT", pattern, typed(h), about)
   put[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PUT", pattern, typed(pattern, h), about)
+    typedRoute("PUT", pattern, typed(h), about)
 
   patch[O: Reply](
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("PATCH", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("PATCH", pattern, typed(h), about)
   patch[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PATCH", pattern, typed(pattern, h), about)
+    typedRoute("PATCH", pattern, typed(h), about)
   patch[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PATCH", pattern, typed(pattern, h), about)
+    typedRoute("PATCH", pattern, typed(h), about)
   patch[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("PATCH", pattern, typed(pattern, h), about)
+    typedRoute("PATCH", pattern, typed(h), about)
 
   delete[O: Reply](
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("DELETE", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("DELETE", pattern, typed(h), about)
   delete[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("DELETE", pattern, typed(pattern, h), about)
+    typedRoute("DELETE", pattern, typed(h), about)
   delete[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("DELETE", pattern, typed(pattern, h), about)
+    typedRoute("DELETE", pattern, typed(h), about)
   delete[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("DELETE", pattern, typed(pattern, h), about)
+    typedRoute("DELETE", pattern, typed(h), about)
 
   head[O: Reply](
       pattern: string,
       @sendable h: () -> O,
       about: string | About = "",
-  ) -> Router = typedRoute("HEAD", pattern, typed(pattern, h), about)
+  ) -> Router = typedRoute("HEAD", pattern, typed(h), about)
   head[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("HEAD", pattern, typed(pattern, h), about)
+    typedRoute("HEAD", pattern, typed(h), about)
   head[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("HEAD", pattern, typed(pattern, h), about)
+    typedRoute("HEAD", pattern, typed(h), about)
   head[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("HEAD", pattern, typed(pattern, h), about)
+    typedRoute("HEAD", pattern, typed(h), about)
 
   options[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "") -> Router =
-    typedRoute("OPTIONS", pattern, typed(pattern, h), about)
+    typedRoute("OPTIONS", pattern, typed(h), about)
   options[A: Input, O: Reply](
       pattern: string,
       @sendable h: (A) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("OPTIONS", pattern, typed(pattern, h), about)
+    typedRoute("OPTIONS", pattern, typed(h), about)
   options[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("OPTIONS", pattern, typed(pattern, h), about)
+    typedRoute("OPTIONS", pattern, typed(h), about)
   options[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
       about: string | About = "",
   ) -> Router =
-    typedRoute("OPTIONS", pattern, typed(pattern, h), about)
+    typedRoute("OPTIONS", pattern, typed(h), about)
 
   // The router with `middleware` covering every request in its subtree: its own routes and those of
   // every router mounted under it, whether declared before or after, and every request under the
@@ -561,14 +566,18 @@ class Router private (
           MalformedPattern(d.method, full, NoLeadingSlash)
         )
         else
-          d.typed.flatMap(t -> misfit(d.pattern, full, t.reads)) match
-            Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
-            None -> ()
-          val signature = d.typed.map(t -> t.signature)
+          val (handler, signature) = d.answered match
+            Raw(h) -> (h, None)
+            ByTypes(t) ->
+              misfit(d.pattern, full, t.reads) match
+                Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
+                None -> ()
+              val (h, s) = placed(t, d.pattern, full)
+              (h, Some(s))
           val endpoint = Endpoint(
             d.method,
             full,
-            d.handler,
+            handler,
             middleware,
             d.streams,
             host,

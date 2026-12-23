@@ -7,7 +7,7 @@ module dev.turbineserver.turbine
 //   get("/users/:id/posts/:post", (id: long, post: int) -> s"user $id post $post")
 //
 // A parameter's type reads it through `Input`. A path input (`long`, `int`, `string`, `bool`,
-// `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's own
+// `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's
 // pattern, by position; any other input reads the rest of the request: a `Query` type the query
 // string, a `Headers` type the request's headers, a `RouteData` type every field of one value, the
 // raw `ServerRequest` the whole request, and a body input, which an add-on supplies, the body read
@@ -18,9 +18,15 @@ module dev.turbineserver.turbine
 // at request time; a value that does not read as its type answers `400` naming it, rendered by the
 // error format in scope, as is a `StatusError` the handler answers.
 //
-// Positions count only the parameters of the route's own pattern, as written in the router that
-// declares it. A parameter bound by the prefix a router is mounted under is reached by name, through
-// a `RouteData` field, so a router means the same wherever it is mounted.
+// Positions are counted in the full pattern a route is reached through, its mount prefixes included.
+// A handler taking no more path inputs than its own pattern binds reads its own parameters, first to
+// last, wherever its router is mounted. A handler taking more reads the rest from its prefixes: its
+// path inputs line up with the last parameters of its full pattern, so
+//
+//   mount("/orgs/:org/posts", router().get("/:post", (org: long, post: long) -> …))
+//
+// reads `org` from the prefix. Each place a router is mounted is checked on its own when the root
+// router is compiled. A parameter of any prefix is also reached by name, through a `RouteData` field.
 
 import avin.net.http.{
   BodyReader, FromParam, Handler, Invalid, Missing, ParamError, Response, ServerRequest,
@@ -31,9 +37,9 @@ import avin.uuid.Uuid
 
 // What an input is read from.
 data Source
-  // The next `:name` parameter of the route's own pattern.
+  // The next `:name` parameter of the route's pattern.
   FromSegment
-  // The route's own `*name` parameter, the next by position.
+  // The route's `*name` parameter, the next by position.
   FromRest
   // The request's body, read whole before the handler is called.
   FromBody
@@ -454,7 +460,8 @@ impl[T: Reply, E: Reply] Reply for Result[T, E]
 
 // Why a typed handler does not fit its route, a problem `compile` reports as `HandlerMismatch`.
 data HandlerProblem
-  // The handler takes more inputs from the path than the route's own pattern binds.
+  // The handler takes more inputs from the path than the route's full pattern binds, its mount
+  // prefixes included.
   TooManyPathInputs(binds: int, takes: int)
   // The handler reads none of its inputs from the route's parameter `name`.
   UnreadParameter(name: string)
@@ -485,7 +492,9 @@ impl HandlerProblem
     TooManyPathInputs(
       binds,
       takes,
-    ) -> s"its pattern binds $binds parameters and its handler takes $takes from the path"
+    ) ->
+      val noun = if binds == 1 then "parameter" else "parameters"
+      s"its full pattern binds $binds $noun and its handler takes $takes from the path"
     UnreadParameter(name) -> s"its handler does not read the parameter `$name`"
     SegmentForRest(
       name
@@ -543,20 +552,35 @@ impl Reads
       bodies ++ other.bodies,
     )
 
-// A typed function made into a handler for one pattern, with what it reads and what its types say of it.
-private data Typed(handler: Handler, reads: Reads, signature: Signature)
+// A typed function with what it reads. Where its route is placed in a tree decides which parameter
+// each of its path inputs reads, so it is made into a handler there: given the name of the parameter
+// each input reads, as `slots` finds them, `handlerAt` answers the handler and `signatureAt` what its
+// types say of it.
+private data Typed(
+    handlerAt: @sendable (Vector[string]) -> Handler,
+    reads: Reads,
+    signatureAt: @sendable (Vector[string]) -> Signature,
+)
 
 private isPositional(s: Source) -> bool = s == FromSegment or s == FromRest
 
-// The names of the parameters `pattern` binds itself, in order; none where it is malformed.
-private ownNames(pattern: string) -> Vector[string] = parsed(pattern) match
+// The names of the parameters `pattern` binds, in order; none where it is malformed.
+private boundNames(pattern: string) -> Vector[string] = parsed(pattern) match
   Ok(segs) -> segs.flatMap(s -> boundName(s).toVector)
   Err(_) -> Vector.empty[string]()
 
-// For each input of `sources`, the name of the pattern parameter it reads: the next of `pattern`'s
-// own parameters for a path input, the empty name for any other and past the pattern's last.
-private slots(pattern: string, sources: Vector[Source]) -> Vector[string]
-  val names = ownNames(pattern)
+// The parameters, of those `full` binds, that `count` path inputs of a route whose own pattern binds
+// `own` stand at: `own` itself where they are no more than it, and otherwise the last `count` of
+// `full`, the inputs before the route's own reading the prefixes nearest it. Past the last, `count`
+// takes more than there are, which `misfit` reports.
+private standing[T](own: Vector[T], full: Vector[T], count: int) -> Vector[T] =
+  if count <= own.length then own else full.drop(full.length - count)
+
+// For each input of `sources`, the name of the parameter it reads in a route whose own pattern is
+// `own` and whose full pattern, its mount prefixes included, is `full`: for a path input the next of
+// those `standing` gives, and the empty name for any other and past the last.
+private slots(own: string, full: string, sources: Vector[Source]) -> Vector[string]
+  val names = standing(boundNames(own), boundNames(full), sources count isPositional)
   var next = 0
   val out = Buffer[string]()
   for s in sources
@@ -573,51 +597,53 @@ private reads1[A: Input]() -> Reads = Reads(
   bodyOf(A.source()) ++ A.bodies(),
 )
 
-private typed[O: Reply](pattern: string, @sendable h: () -> O) -> Typed =
+private typed[O: Reply](@sendable h: () -> O) -> Typed =
   Typed(
-    r -> answered(r, h().toReply()),
+    at -> r -> answered(r, h().toReply()),
     Reads(
       Vector.empty[Source](),
       Vector.empty[(string, Source)](),
       Vector.empty[HandlerProblem](),
       Vector.empty[Source](),
     ),
-    Signature(() -> toldOut[O]()),
+    at -> Signature(() -> toldOut[O]()),
   )
 
-private typed[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O) -> Typed
-  val at = slots(pattern, Vector(A.source()))
+private typed[A: Input, O: Reply](@sendable h: (A) -> O) -> Typed =
   Typed(
-    r -> answered(r, A.read(r, at(0)).flatMap(a -> h(a).toReply())),
+    at -> r -> answered(r, A.read(r, at(0)).flatMap(a -> h(a).toReply())),
     reads1[A](),
-    Signature(() -> toldIn[A](at(0)).plus(toldOut[O]())),
+    at -> Signature(() -> toldIn[A](at(0)).plus(toldOut[O]())),
   )
 
-private typed[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O) -> Typed
-  val at = slots(pattern, Vector(A.source(), B.source()))
+private typed[A: Input, B: Input, O: Reply](@sendable h: (A, B) -> O) -> Typed =
   Typed(
-    r -> answered(
-      r,
-      A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> h(a, b).toReply())),
-    ),
-    reads1[A]().plus(reads1[B]()),
-    Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldOut[O]())),
-  )
-
-private typed[A: Input, B: Input, C: Input, O: Reply](
-    pattern: string,
-    @sendable h: (A, B, C) -> O,
-) -> Typed
-  val at = slots(pattern, Vector(A.source(), B.source(), C.source()))
-  Typed(
-    r ->
-      answered(
+    at ->
+      r -> answered(
         r,
-        A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> C.read(r, at(2)).flatMap(c -> h(a, b, c).toReply())))
+        A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> h(a, b).toReply())),
       ),
-    reads1[A]().plus(reads1[B]()).plus(reads1[C]()),
-    Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldIn[C](at(2))).plus(toldOut[O]()))
+    reads1[A]().plus(reads1[B]()),
+    at -> Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldOut[O]())),
   )
+
+private typed[A: Input, B: Input, C: Input, O: Reply](@sendable h: (A, B, C) -> O) -> Typed =
+  Typed(
+    at ->
+      r ->
+        answered(
+          r,
+          A.read(r, at(0)).flatMap(a -> B.read(r, at(1)).flatMap(b -> C.read(r, at(2)).flatMap(c -> h(a, b, c).toReply())))
+        ),
+    reads1[A]().plus(reads1[B]()).plus(reads1[C]()),
+    at -> Signature(() -> toldIn[A](at(0)).plus(toldIn[B](at(1))).plus(toldIn[C](at(2))).plus(toldOut[O]()))
+  )
+
+// The handler `t` is at a route whose own pattern is `own` and whose full pattern, its mount
+// prefixes included, is `full`, and what its types say of it there.
+private placed(t: Typed, own: string, full: string) -> (Handler, Signature)
+  val at = slots(own, full, t.reads.sources)
+  (t.handlerAt(at), t.signatureAt(at))
 
 // The first thing keeping a handler that reads `reads` from fitting a route whose own pattern is
 // `own` and whose full pattern, its mount prefixes included, is `full`; `None` where it fits or
@@ -630,17 +656,19 @@ private misfit(own: string, full: string, reads: Reads) -> Option[HandlerProblem
   val ownSegs = parsed(own) match
     Ok(segs) -> segs.filter(s -> not isLiteral(s))
     Err(_) -> return None
-  val fullNames = parsed(full) match
-    Ok(segs) -> segs.flatMap(s -> boundName(s).toVector)
+  val fullSegs = parsed(full) match
+    Ok(segs) -> segs.filter(s -> not isLiteral(s))
     Err(_) -> return None
+  val fullNames = fullSegs.flatMap(s -> boundName(s).toVector)
   val positional = reads.sources.filter(isPositional)
-  if positional.length > ownSegs.length then return Some(
-    TooManyPathInputs(ownSegs.length, positional.length)
+  if positional.length > fullSegs.length then return Some(
+    TooManyPathInputs(fullSegs.length, positional.length)
   )
+  val at = standing(ownSegs, fullSegs, positional.length)
   for (s, i) in positional.zipWithIndex
-    val name = boundName(ownSegs(i)).getOrElse("")
-    if s == FromSegment and isRest(ownSegs(i)) then return Some(SegmentForRest(name))
-    if s == FromRest and isParam(ownSegs(i)) then return Some(RestForSegment(name))
+    val name = boundName(at(i)).getOrElse("")
+    if s == FromSegment and isRest(at(i)) then return Some(SegmentForRest(name))
+    if s == FromRest and isParam(at(i)) then return Some(RestForSegment(name))
   for (name, s) in reads.named
     if not fullNames.contains(name) then return Some(UnknownParameter(name))
     val rest = full.split("/").contains("*" + name)

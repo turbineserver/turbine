@@ -1,0 +1,172 @@
+module tests
+
+// Parameters a mount prefix binds, read by position: a handler taking more path inputs than its own
+// pattern binds reads the rest from the prefixes it is reached through, the inputs lining up with
+// the last parameters of its full pattern. Checked when the root router is compiled, for each place
+// a router is mounted; described by `Router.endpoints()` with the types the inputs read them as.
+
+import dev.turbineserver.turbine.{
+  Bound, DuplicateParameter, get, InHeader, InPath, InQuery, InRest, MalformedPattern, Parameter,
+  PathRest, RouteData, router, Router, scope
+}
+
+// A parameter in one line, `path org: long`.
+private prefixShown(p: Parameter) -> string
+  val place = p.place match
+    InPath -> "path"
+    InRest -> "rest"
+    InQuery -> "query"
+    InHeader -> "header"
+  s"$place ${p.name}: ${p.types.map(t -> t.text()).mkString(" & ")}".trim
+
+// Each route of `r` as its full pattern and its parameters.
+private prefixDescribed(r: Router) -> Vector[string] = r.endpoints().map(e ->
+  s"${e.pattern} | ${e.parameters.map(prefixShown).mkString(", ")}")
+
+// Posts of an organisation, the organisation bound by whatever prefix the router is mounted under.
+private val orgPosts = router()
+  .get("/", (org: long) -> s"posts of $org")
+  .get("/:post", (org: long, post: long) -> s"org $org post $post")
+
+@test("a mounted router's handler reads its prefix's parameter by position before its own")
+prefixPositional()
+  val table = compiled(router().mount("/orgs/:org/posts", orgPosts))
+  assertEq(got(table, "/orgs/3/posts/9"), "200 org 3 post 9")
+  assertEq(got(table, "/orgs/3/posts"), "200 posts of 3")
+
+@test("a prefix parameter that does not read as its type is answered 400 naming it")
+prefixDecodeFailure()
+  val table = compiled(router().mount("/orgs/:org/posts", orgPosts))
+  assertEq(
+    got(table, "/orgs/acme/posts/9"),
+    "400 the route parameter `org` is `acme`, which is not a long",
+  )
+  assertEq(
+    got(table, "/orgs/3/posts/x"),
+    "400 the route parameter `post` is `x`, which is not a long",
+  )
+
+@test("`endpoints()` types a prefix parameter as the input reading it does")
+prefixDescribedTypes()
+  assertEq(
+    prefixDescribed(router().mount("/orgs/:org/posts", orgPosts)),
+    Vector(
+      "/orgs/:org/posts | path org: long",
+      "/orgs/:org/posts/:post | path org: long, path post: long",
+    ),
+  )
+
+@test("prefixes at every depth are read by position, the nearest last")
+prefixNested()
+  val inner = router().get("/:c", (a: string, b: int, c: long) -> s"$a $b $c").get(
+    "/:c/two",
+    (b: int, c: long) -> s"$b $c",
+  )
+  val r = router().mount("/x/:a", router().mount("/y/:b", inner))
+  val table = compiled(r)
+  assertEq(got(table, "/x/p/y/2/3"), "200 p 2 3")
+  assertEq(got(table, "/x/p/y/2/3/two"), "200 2 3")
+  assertEq(
+    prefixDescribed(r),
+    Vector(
+      "/x/:a/y/:b/:c | path a: string, path b: int, path c: long",
+      "/x/:a/y/:b/:c/two | path a:, path b: int, path c: long",
+    ),
+  )
+
+@test(
+  "a handler reading no more than its own parameters reads them from the first, under any prefix"
+)
+prefixOwnFirst()
+  val child = router().get("/:id/:slug", (id: long, d: PrefixSlug) -> s"$id ${d.slug}")
+  val table = compiled(router().mount("/orgs/:org", child))
+  assertEq(got(table, "/orgs/acme/7/hello"), "200 7 hello")
+
+// A route data type reading a slug by name.
+data PrefixSlug(@Bound slug: string) derives RouteData
+
+@test(
+  "one router under a prefix with the parameter and one without: only the route without is refused"
+)
+prefixMountedTwice()
+  assertEq(
+    problemsOf(router().mount("/orgs/:org/posts", orgPosts).mount("/posts", orgPosts)),
+    "the route GET `/posts` does not fit its handler: its full pattern binds 0 parameters and its handler takes 1 from the path; the route GET `/posts/:post` does not fit its handler: its full pattern binds 1 parameter and its handler takes 2 from the path",
+  )
+
+@test("one router under two prefixes naming their parameters differently reads each by position")
+prefixDifferentNames()
+  val r = router().mount("/orgs/:org/posts", orgPosts).mount("/users/:user/posts", orgPosts)
+  val table = compiled(r)
+  assertEq(got(table, "/orgs/1/posts/2"), "200 org 1 post 2")
+  assertEq(got(table, "/users/5/posts/6"), "200 org 5 post 6")
+  assertEq(
+    prefixDescribed(r)(3),
+    "/users/:user/posts/:post | path user: long, path post: long",
+  )
+
+@test("a handler taking more path inputs than its full pattern binds is refused, counting prefixes")
+prefixTooMany()
+  val child = router().get("/:id", (a: long, b: long, c: long) -> "x")
+  assertEq(
+    problemsOf(router().mount("/orgs/:org", child)),
+    "the route GET `/orgs/:org/:id` does not fit its handler: its full pattern binds 2 parameters and its handler takes 3 from the path",
+  )
+
+@test("`PathRest` at a prefix's `:name` parameter is refused at compile")
+prefixRestMismatch()
+  val child = router().get("/:id", (org: PathRest, id: long) -> "x")
+  assertEq(
+    problemsOf(router().mount("/orgs/:org", child)),
+    "the route GET `/orgs/:org/:id` does not fit its handler: its handler reads `:org` as `PathRest`, which reads only a `*` parameter",
+  )
+
+@test("a prefix parameter by position beside the route's own `*name` parameter")
+prefixWithRest()
+  val child = router().get("/*rest", (org: string, rest: PathRest) -> s"$org ${rest.text}")
+  val table = compiled(router().mount("/orgs/:org/files", child))
+  assertEq(got(table, "/orgs/acme/files/a/b"), "200 acme a/b")
+
+@test(
+  "prefix parameters by position beside a query and a route data type reading the prefix by name"
+)
+prefixBesideOthers()
+  val child = router().get(
+    "/:post",
+    (org: long, post: long, l: Listing) -> s"$org $post page ${l.page}",
+  ).get("/:post/data", (org: long, post: long, u: OrgUser) -> s"$org $post ${u.org} ${u.id}")
+  val table = compiled(router().mount("/orgs/:org/users/:id/posts", child))
+  assertEq(got(table, "/orgs/1/users/2/posts/3?page=4"), "200 2 3 page 4")
+  assertEq(got(table, "/orgs/1/users/2/posts/3/data"), "200 2 3 1 2")
+
+@test("a scope's prefix parameter is read by position as a mount's is")
+prefixScoped()
+  val api = router
+    scope("/orgs/:org")
+      get("/posts/:post", (org: long, post: long) -> s"org $org post $post")
+      scope("/teams/:team")
+        get("/", (org: long, team: string) -> s"$org $team")
+  val table = compiled(api)
+  assertEq(got(table, "/orgs/3/posts/4"), "200 org 3 post 4")
+  assertEq(got(table, "/orgs/3/teams/red"), "200 3 red")
+
+@test("a router placed under a host inside a parameterised mount reads the prefix by position")
+prefixHosted()
+  val site = router().host(
+    "api.example.com",
+    router().get("/:id", (tenant: string, id: long) -> s"$tenant $id"),
+  )
+  val table = compiled(router().mount("/t/:tenant", site))
+  assertEq(hosted(table, "api.example.com", "/t/acme/5"), "200 acme 5")
+  assertEq(
+    prefixDescribed(router().mount("/t/:tenant", site)),
+    Vector("/t/:tenant/:id | path tenant: string, path id: long"),
+  )
+
+@test("a prefix and its route binding one name is malformed, and is not also a handler mismatch")
+prefixNameClash()
+  val child = router().get("/posts/:id", (a: long, id: long) -> "x")
+  assertEq(
+    problems(router().mount("/users/:id", child)),
+    Vector(MalformedPattern("GET", "/users/:id/posts/:id", DuplicateParameter("id"))),
+  )
