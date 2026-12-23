@@ -1,0 +1,188 @@
+module tests
+
+// Path inputs of the program's own that derive `PathParam`: read by their `FromParam`, a text it does
+// not read answered `400` naming the parameter and the type's kind as a built-in path input's is,
+// described with the type's schema and as the type itself; read from a prefix's pattern, through a
+// `RouteData` field, beside a `Query` field of the same type, and as an `Option` in the query.
+
+import avin.net.http.FromParam
+
+import dev.turbineserver.turbine.{
+  Bound, ChoiceValue, IntegerValue, ParamSchema, ParamType, PathParam, Query, RouteData, router,
+  Router, TextValue
+}
+
+// A user's number, from 1.
+data PathUserId(n: long) derives PathParam
+
+impl FromParam for PathUserId
+  static parse(text: string) -> Option[PathUserId] = text.toLongOption().filter(n -> n >= 1).map(
+    n -> PathUserId(n)
+  )
+  static kind() -> string = "a user's number"
+
+impl ParamType for PathUserId
+  static paramSchema() -> ParamSchema = ParamSchema(
+    IntegerValue(minimum = Some(1)),
+    "int64",
+    "A user",
+  )
+
+// An order, one of two texts.
+data PathSort derives PathParam
+  PathNewest
+  PathOldest
+
+impl FromParam for PathSort
+  static parse(text: string) -> Option[PathSort] = text match
+    "newest" -> Some(PathNewest)
+    "oldest" -> Some(PathOldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for PathSort
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["newest", "oldest"]))
+
+// A tag that reads any text and says nothing of it.
+data PathTag(text: string) derives PathParam
+
+impl FromParam for PathTag
+  static parse(text: string) -> Option[PathTag] = Some(PathTag(text.toUpper))
+  static kind() -> string = "a tag"
+
+impl ParamType for PathTag
+
+// A page of users after one, read from the query.
+data PathPage(after: Option[PathUserId]) derives Query
+
+// A user's post, the user bound by a prefix and read by name.
+data PathPost(@Bound user: PathUserId, @Bound post: long) derives RouteData
+
+// The one parameter named `name` of the one route of `r`, as `name: types | schemas`.
+private pathParamShown(r: Router, name: string) -> string
+  assertEq(r.endpoints().length, 1)
+  val p = r.endpoints()(0).parameters.find(p -> p.name == name).get
+  s"${p.name}: ${p.types.map(t -> t.qualifiedText()).mkString(" & ")} | ${p.schemas}"
+
+private val pathUsers = router().get("/users/:id", (id: PathUserId) -> s"user ${id.n}")
+
+@test("a path input that derives `PathParam` is read by its `FromParam`")
+pathParamGood()
+  assertEq(got(compiled(pathUsers), "/users/42"), "200 user 42")
+
+@test("a path text its `FromParam` does not read is answered 400 naming the parameter and the kind")
+pathParamBad()
+  val table = compiled(pathUsers)
+  assertEq(
+    got(table, "/users/0"),
+    "400 the route parameter `id` is `0`, which is not a user's number",
+  )
+  assertEq(
+    got(table, "/users/abc"),
+    "400 the route parameter `id` is `abc`, which is not a user's number",
+  )
+
+@test("the text a `PathParam` reads is what its own `parse` makes of it")
+pathParamParseDecides()
+  val table = compiled(router().get("/tags/:tag", (t: PathTag) -> t.text))
+  assertEq(got(table, "/tags/avin"), "200 AVIN")
+
+@test("a data type of variants derives `PathParam`")
+pathParamChoice()
+  val table = compiled(router().get("/list/:order", (o: PathSort) -> s"$o"))
+  assertEq(got(table, "/list/oldest"), "200 PathOldest")
+  assertEq(
+    got(table, "/list/Oldest"),
+    "400 the route parameter `order` is `Oldest`, which is not newest or oldest",
+  )
+
+@test("a `PathParam` is described as the type itself with its `paramSchema`")
+pathParamDescribed()
+  assertEq(
+    pathParamShown(pathUsers, "id"),
+    s"id: tests.PathUserId | ${Vector(ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user"))}",
+  )
+
+@test("a `PathParam` of variants is described with its choices")
+pathParamChoiceDescribed()
+  assertEq(
+    pathParamShown(router().get("/list/:order", (o: PathSort) -> "x"), "order"),
+    s"order: tests.PathSort | ${Vector(ParamSchema(ChoiceValue(["newest", "oldest"])))}",
+  )
+
+@test("a `PathParam` that gives no schema is described as any text")
+pathParamNoSchema()
+  assertEq(
+    pathParamShown(router().get("/tags/:tag", (t: PathTag) -> t.text), "tag"),
+    s"tag: tests.PathTag | ${Vector(ParamSchema(TextValue()))}",
+  )
+
+// Posts of a user, the user bound by whatever prefix the router is mounted under.
+private val pathUserPosts = router().get(
+  "/:post",
+  (u: PathUserId, post: long) -> s"user ${u.n} post $post",
+)
+
+@test(
+  "a prefix parameter is read as a `PathParam`, and answered 400 naming it where it does not read"
+)
+pathParamPrefix()
+  val r = router().mount("/users/:user/posts", pathUserPosts)
+  val table = compiled(r)
+  assertEq(got(table, "/users/7/posts/3"), "200 user 7 post 3")
+  assertEq(
+    got(table, "/users/-1/posts/3"),
+    "400 the route parameter `user` is `-1`, which is not a user's number",
+  )
+  assertEq(
+    pathParamShown(r, "user"),
+    s"user: tests.PathUserId | ${Vector(ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user"))}",
+  )
+
+@test("a `RouteData` field of a `PathParam` reads the parameter of its name")
+pathParamBound()
+  val r = router().mount(
+    "/users/:user",
+    router().get("/posts/:post", (p: PathPost) -> s"user ${p.user.n} post ${p.post}"),
+  )
+  val table = compiled(r)
+  assertEq(got(table, "/users/5/posts/2"), "200 user 5 post 2")
+  assertEq(
+    got(table, "/users/0/posts/2"),
+    "400 the route parameter `user` is `0`, which is not a user's number",
+  )
+  assertEq(
+    pathParamShown(r, "user"),
+    s"user: tests.PathUserId | ${Vector(ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A user"))}",
+  )
+
+private val pathUsersAfter = router().get(
+  "/users/:id/friends",
+  (id: PathUserId, page: PathPage) -> s"friends of ${id.n} after ${page.after.map(a -> a.n)}",
+)
+
+@test("one type of the program's own is read from the path and from the query, each its own way")
+pathParamPathAndQuery()
+  val table = compiled(pathUsersAfter)
+  assertEq(got(table, "/users/3/friends?after=9"), "200 friends of 3 after Some(9)")
+  assertEq(
+    got(table, "/users/x/friends?after=9"),
+    "400 the route parameter `id` is `x`, which is not a user's number",
+  )
+  assertEq(
+    got(table, "/users/3/friends?after=0"),
+    "400 the query parameter `after` is `0`, which is not a user's number",
+  )
+
+@test("an `Option` of a `PathParam` in the query is `None` where it is left out")
+pathParamOptionInQuery()
+  assertEq(got(compiled(pathUsersAfter), "/users/3/friends"), "200 friends of 3 after None")
+
+@test("a path input and a query field of one type have the same schema")
+pathParamSameSchema()
+  val ps = pathUsersAfter.endpoints()(0).parameters
+  val path = ps.find(p -> p.name == "id").get
+  val query = ps.find(p -> p.name == "after").get
+  assertEq(path.schemas, query.schemas)
+  assertEq(path.required, true)
+  assertEq(query.required, false)

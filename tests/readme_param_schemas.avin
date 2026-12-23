@@ -2,15 +2,15 @@ module tests
 
 // The README's example of parameter types that describe themselves: a member's number read from the
 // query, a header and the path, and an order of two texts.
-import avin.net.http.{FromParam, ServerRequest}
+import avin.net.http.FromParam
 
 import dev.turbineserver.turbine.{
-  ChoiceValue, FromSegment, get, Headers, Input, IntegerValue, ParamSchema, ParamType, Query,
-  router, Source, StatusError, TextValue
+  ChoiceValue, get, Headers, IntegerValue, ParamSchema, ParamType, PathParam, Query, router,
+  TextValue
 }
 
 // A member's number, from 1.
-data MemberId(n: long)
+data MemberId(n: long) derives PathParam
 
 impl FromParam for MemberId
   static parse(text: string) -> Option[MemberId] = text.toLongOption().filter(n -> n >= 1).map(
@@ -21,13 +21,6 @@ impl FromParam for MemberId
 impl ParamType for MemberId
   static paramSchema() -> ParamSchema =
     ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
-
-impl Input for MemberId
-  static source() -> Source = FromSegment
-  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] =
-    long.read(r, param).map(n -> MemberId(n))
-  static valueType() -> Option[FieldType] = long.valueType()
-  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
 
 // The order to list members in.
 data MemberOrder
@@ -82,4 +75,11 @@ readmeParamServing()
   val table = compiled(readmeMemberList)
   assertEq(got(table, "/members?order=oldest"), "200 members by Oldest")
   assertEq(got(table, "/members/7"), "200 member 7")
-  assertEq(got(table, "/members?after=0").take(3), "400")
+  assertEq(
+    got(table, "/members/0"),
+    "400 the route parameter `id` is `0`, which is not a member's number",
+  )
+  assertEq(
+    got(table, "/members?after=0"),
+    "400 the query parameter `after` is `0`, which is not a member's number",
+  )

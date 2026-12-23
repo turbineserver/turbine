@@ -7,7 +7,8 @@ module dev.turbineserver.turbine
 //   get("/users/:id/posts/:post", (id: long, post: int) -> s"user $id post $post")
 //
 // A parameter's type reads it through `Input`. A path input (`long`, `int`, `string`, `bool`,
-// `real`, `Uuid`, or `PathRest` for a `*name` parameter) takes the next parameter of the route's
+// `real`, `Uuid`, a type of the program's own that derives `PathParam`, or `PathRest` for a `*name`
+// parameter) takes the next parameter of the route's
 // pattern, by position; any other input reads the rest of the request: a `Query` type the query
 // string, a `Headers` type the request's headers, a `RouteData` type every field of one value, the
 // raw `ServerRequest` the whole request, and a body input, which an add-on supplies, the body read
@@ -66,14 +67,15 @@ data Source
 // about how a request is served. An input that gives none of them is read all the same, and says
 // nothing of itself.
 //
-// - `valueType` is the type an input read from the path reads its text as. A type of the program's own
-//   that is written in a path as a `long` is may answer `long.valueType()`.
-// - `valueSchema` is what the text of an input read from the path may be. A type of the program's own
-//   that is a `ParamType` may answer `Some(Self.paramSchema())` with its own name for `Self`.
+// - `valueType` is the type an input read from the path reads its text as.
+// - `valueSchema` is what the text of an input read from the path may be.
 // - `parameters` are the parameters it reads by name, from the query or, as a `RouteData` type does,
 //   from the path.
 // - `contents` are what the body may be, for an input that reads it: one `Content` for each content
 //   type it reads, carrying whatever the type can say of itself.
+//
+// A path input of the program's own that its `FromParam` reads needs no impl of `Input`: it derives
+// `PathParam`, which reads it, answers its `400`s and describes it.
 trait Input
   static source() -> Source
   static read(r: ServerRequest, param: string) -> Result[Self, StatusError]
@@ -190,6 +192,24 @@ impl Input for PathRest
     pathValue[string](r, param).map(t -> PathRest(t))
   static valueType() -> Option[FieldType] = plainType("PathRest", "dev.turbineserver.turbine")
   static valueSchema() -> Option[ParamSchema] = Some(ParamSchema(TextValue()))
+
+// A type of the program's own read from a `:name` parameter of the path as a query parameter of it is
+// read: its `FromParam`'s `parse` reads the text, a text it does not read answers `400` naming the
+// parameter and the type's `kind`, as a built-in path input's does, and its `ParamType`'s
+// `paramSchema` is the parameter's schema. A data type or class derives it, beside its impls of the
+// two:
+//
+//   data UserId(n: long) derives PathParam
+//
+// Its value type, as `Router.endpoints()` gives it, is the type itself, as a `Query` field of it is
+// typed.
+trait PathParam: Input, ParamType
+
+derive PathParam for T
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[T, StatusError] = pathValue[T](r, param)
+  static valueType() -> Option[FieldType] = Some(T.typeOf())
+  static valueSchema() -> Option[ParamSchema] = Some(T.paramSchema())
 
 // A type read from the query string: one field per query parameter of the field's name, each of a
 // `ParamType` and read as its `FromParam` says. A field the query does not give takes its default; without one it is

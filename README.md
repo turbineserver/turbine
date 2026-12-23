@@ -71,8 +71,9 @@ escapes decoded, and a trailing `/` is a segment of its own, so `/users/` is not
 ### Typed handlers
 
 Beside a raw `Handler`, every verb takes a function of up to three parameters whose types say what
-each is read from. A path parameter's type (`long`, `int`, `string`, `bool`, `real`, `Uuid`) reads
-the next parameter of the route's pattern, **by position**; the result is answered as its type's
+each is read from. A path parameter's type (`long`, `int`, `string`, `bool`, `real`, `Uuid`, or a
+type of the program's own that `derives PathParam`, below) reads the next parameter of the route's
+pattern, **by position**; the result is answered as its type's
 `Reply` says:
 
 ```avin
@@ -600,8 +601,9 @@ signature.body.get.contents(0).value[Columns]()         // Some(Columns([player,
 signature.answers(0).content.get.value[Columns]()       // Some(Columns([player, points]))
 ```
 
-A path input of a program's own says the type its text is read as with `valueType` and what its text
-may be with `valueSchema`, and an input that reads parameters by name lists them with `parameters`.
+An input written by hand says the type a path parameter's text is read as with `valueType` and what
+that text may be with `valueSchema`, and one that reads parameters by name lists them with
+`parameters`; a path input that derives `PathParam`, below, gets the first two from its type.
 All five members have defaults, so a type that gives none is served all the same and says nothing of
 itself. They are asked only when an endpoint is read, never while a request is served.
 
@@ -619,18 +621,19 @@ and a `description` of what any value of the type is. The value is one of five k
   with the format `uuid`.
 
 A type of the program's own that a query parameter or a header is read as implements `FromParam`,
-which reads it, and `ParamType`, which says what it reads. A type read from the path says so in its
-`Input`'s `valueSchema`:
+which reads it, and `ParamType`, which says what it reads. One read from a `:name` parameter of the
+path also derives `PathParam`, and is then a path input as a `long` is: its `parse` reads the text, a
+text it does not read answers `400` naming the parameter and the type's `kind`, and its `paramSchema`
+describes the parameter, in a route's own pattern, a prefix's, or a `@Bound` field of a `RouteData`:
 
 ```avin
-import avin.net.http.{FromParam, ServerRequest}
+import avin.net.http.FromParam
 import dev.turbineserver.turbine.{
-  ChoiceValue, FromSegment, get, Headers, Input, IntegerValue, ParamSchema, ParamType, Query, router,
-  Source, StatusError
+  ChoiceValue, get, Headers, IntegerValue, ParamSchema, ParamType, PathParam, Query, router
 }
 
 // A member's number, from 1.
-data MemberId(n: long)
+data MemberId(n: long) derives PathParam
 
 impl FromParam for MemberId
   static parse(text: string) -> Option[MemberId] = text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
@@ -638,12 +641,6 @@ impl FromParam for MemberId
 
 impl ParamType for MemberId
   static paramSchema() -> ParamSchema = ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
-
-impl Input for MemberId
-  static source() -> Source = FromSegment
-  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] = long.read(r, param).map(n -> MemberId(n))
-  static valueType() -> Option[FieldType] = long.valueType()
-  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
 
 // The order to list members in.
 data MemberOrder
@@ -674,6 +671,7 @@ page(1).schemas   // [ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A m
 page(2).schemas   // [ParamSchema(IntegerValue(), "int32")]
 page(3).schemas   // the header on-behalf-of: the same as `after`
 members.endpoints()(1).parameters(0).schemas   // the path's id: the same again
+// GET /members/0 answers 400: the route parameter `id` is `0`, which is not a member's number
 ```
 
 An `Option` reads what the type it holds reads, so `after` has `MemberId`'s schema, and that it may
