@@ -20,7 +20,10 @@ private class Probe
   pick(pattern: string, h: Handler) -> string = "raw"
   pick[O](pattern: string, h: () -> O) -> string = "typed 0"
   pick[A: ProbeIn, O](pattern: string, h: (A) -> O) -> string = s"typed 1 ${A.name()}"
-  pick[A: ProbeIn, B: ProbeIn, O](pattern: string, h: (A, B) -> O) -> string = s"typed 2 ${A.name()} ${B.name()}"
+  pick[A: ProbeIn, B: ProbeIn, O](
+      pattern: string,
+      h: (A, B) -> O,
+  ) -> string = s"typed 2 ${A.name()} ${B.name()}"
 
 private class ProbeBlock(var seen: Vector[string])
 

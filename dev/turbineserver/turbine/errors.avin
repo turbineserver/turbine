@@ -34,7 +34,7 @@ object StatusError: Extractor[StatusError, (int, string, Vector[(string, string)
   apply(
       status: int,
       detail: string = "",
-      headers: Vector[(string, string)] = Vector.empty[(string, string)]()
+      headers: Vector[(string, string)] = Vector.empty[(string, string)](),
   ) -> StatusError = StatusError(status, detail, headers, Vector.empty[Carried]())
 
   override unapply(error: StatusError) -> Option[(int, string, Vector[(string, string)])] =
@@ -44,7 +44,7 @@ class StatusError private (
     val status: int,
     val detail: string,
     val headers: Vector[(string, string)],
-    private val values: Vector[Carried]
+    private val values: Vector[Carried],
 ): Sendable
   // The error with the header `name: value` added to those its response carries.
   withHeader(name: string, value: string) -> StatusError =
@@ -81,12 +81,16 @@ private carried[T: Sendable](values: Vector[Carried]) -> Option[T]
 // Whether `a` and `b` carry equal values, whatever order they were given in.
 private sameCarried(
     a: Vector[Carried],
-    b: Vector[Carried]
-) -> bool = a.length == b.length && a.forall(v -> b.contains(v))
+    b: Vector[Carried],
+) -> bool = a.length == b.length and a.forall(v -> b.contains(v))
 
 impl Eq for StatusError
   equals(other: StatusError) -> bool =
-    (status, detail, headers) == (other.status, other.detail, other.headers) && sameCarried(values, other.values)
+    (status, detail, headers) == (
+      other.status,
+      other.detail,
+      other.headers,
+    ) and sameCarried(values, other.values)
 
 // The values take no part, so a value's own hash is never asked for; equal errors still agree.
 impl Hash for StatusError
@@ -94,7 +98,10 @@ impl Hash for StatusError
 
 // The call that makes the error, without its values: `StatusError(404, "no user 7", [])`.
 impl Debug for StatusError
-  debug(out: Writer, spec: FormatSpec) = out.writeField(f"StatusError($status, $detail%?, $headers%?)", spec)
+  debug(out: Writer, spec: FormatSpec) = out.writeField(
+    f"StatusError($status, $detail%?, $headers%?)",
+    spec,
+  )
 
 impl Error for StatusError
   // The status and its reason phrase, then the detail where there is one: `404 Not Found: no user 7`.
@@ -111,7 +118,10 @@ impl From[ParamError] for StatusError
 // A form that cannot be read is the error the engine answers it with, `415`, `413` or `400`, with its
 // message for the detail.
 impl From[FormError] for StatusError
-  static from(value: FormError) -> StatusError = StatusError(value.toResponse().status, value.message)
+  static from(value: FormError) -> StatusError = StatusError(
+    value.toResponse().status,
+    value.message,
+  )
 
 // What renders an error: given the error and the request it answers, it answers the headers and the
 // body to send. The request is `None` for an answer the server makes before it has one to give, a
@@ -130,7 +140,7 @@ type ErrorFormat = @sendable (StatusError, Option[ServerRequest]) -> Response
 //     plainErrors(StatusError(400, "the id is `x`"), None)    // the body `the id is `x``
 val plainErrors: ErrorFormat = (e, _) -> Response.text(
   e.status,
-  s"${if e.detail.isEmpty then reasonPhrase(e.status) else e.detail}\n"
+  s"${if e.detail.isEmpty then reasonPhrase(e.status) else e.detail}\n",
 )
 
 // The response the format in scope for `request` renders `error` as: the format of the router whose
@@ -138,12 +148,20 @@ val plainErrors: ErrorFormat = (e, _) -> Response.text(
 // or a handler, and `plainErrors` for a request no table handed on. A middleware or a raw handler
 // answers an error through it, so the error looks like every other the application sends.
 errorResponse(request: ServerRequest, error: StatusError) -> Response =
-  renderedBy(request.value[ErrorScope]().map(s -> s.format).getOrElse(plainErrors), error, Some(request))
+  renderedBy(
+    request.value[ErrorScope]().map(s -> s.format).getOrElse(plainErrors),
+    error,
+    Some(request),
+  )
 
 // `error` as `format` renders it, carrying the error's status and reason phrase and its headers.
-private renderedBy(format: ErrorFormat, error: StatusError, request: Option[ServerRequest]) -> Response
+private renderedBy(
+    format: ErrorFormat,
+    error: StatusError,
+    request: Option[ServerRequest],
+) -> Response
   val r = format(error, request)
-  val kept = r.headers.filter(h -> !error.headers.exists(e -> e.0.equalsIgnoreCase(h.0)))
+  val kept = r.headers.filter(h -> not error.headers.exists(e -> e.0.equalsIgnoreCase(h.0)))
   Response(error.status, reasonPhrase(error.status), kept ++ error.headers, r.body, r.streamed)
 
 // The format in scope for a request, handed on with it by the table.
@@ -159,10 +177,13 @@ private data ErrorScope(format: ErrorFormat)
 private scoped(format: ErrorFormat, handler: Handler) -> Handler = r ->
   r.withErrorPage(
     (status, asRead) -> renderedBy(format, StatusError(status), Some(asRead)),
-    () -> handler(r.withValue(ErrorScope(format)))
+    () -> handler(r.withValue(ErrorScope(format))),
   )
 
 // A reply's response, or the error it answers rendered by the format in scope for `request`.
-private answered(request: ServerRequest, reply: Result[Response, StatusError]) -> Response = reply match
+private answered(
+    request: ServerRequest,
+    reply: Result[Response, StatusError],
+) -> Response = reply match
   Ok(response) -> response
   Err(error) -> errorResponse(request, error)

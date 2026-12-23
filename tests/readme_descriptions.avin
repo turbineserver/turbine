@@ -5,8 +5,8 @@ module tests
 import avin.net.http.{Response, ServerRequest}
 
 import dev.turbineserver.turbine.{
-  About, Answer, Content, Describe, Endpoint, FromBody, get, Input, Parameter, post, Query, Reply, router, Source,
-  StatusError
+  About, Answer, Content, Describe, Endpoint, FromBody, get, Input, Parameter, post, Query, Reply,
+  router, Source, StatusError
 }
 
 data Paging(@Describe("The page to show") page: int = 1, size: int = 20, sort: string) derives Query
@@ -16,7 +16,12 @@ val readmePeople = router
   get(
     "/people/:id",
     (id: long) -> s"person $id",
-    about = About("One person", tags = ["people"], name = "findPerson", parameters = {"id": "Their number"})
+    about = About(
+      "One person",
+      tags = ["people"],
+      name = "findPerson",
+      parameters = {"id": "Their number"},
+    ),
   )
 
 private described(p: Parameter) -> string
@@ -34,8 +39,8 @@ readmeListing()
     readmePeople.endpoints().map(line),
     Vector(
       "GET /people (page: int, optional - The page to show; size: int, optional; sort: string) Everyone, a page at a time",
-      "GET /people/:id (id: long - Their number) One person"
-    )
+      "GET /people/:id (id: long - Their number) One person",
+    ),
   )
   assertEq(got(compiled(readmePeople), "/people/3"), "200 person 3")
 
@@ -47,13 +52,20 @@ val scoreContent = Content("text/csv").withValue(Columns(["player", "points"]))
 
 impl Input for Score
   static source() -> Source = FromBody
-  static read(r: ServerRequest, param: string) -> Result[Score, StatusError] = r.text.split(",") match
-    [player, points] if points.toIntOption().isDefined -> Ok(Score(player, points.toIntOption().get))
+  static read(
+      r: ServerRequest,
+      param: string,
+  ) -> Result[Score, StatusError] = r.text.split(",") match
+    [player, points] if points.toIntOption().isDefined -> Ok(
+      Score(player, points.toIntOption().get)
+    )
     _ -> Err(StatusError(400, "expected a player and a whole number of points"))
   static contents() -> Vector[Content] = [scoreContent]
 
 impl Reply for Score
-  toReply() -> Result[Response, StatusError] = Ok(Response.bytes(200, s"$player,$points".utf8, "text/csv"))
+  toReply() -> Result[Response, StatusError] = Ok(
+    Response.bytes(200, s"$player,$points".utf8, "text/csv")
+  )
   static answers() -> Vector[Answer] = [Answer(Some(200), Some(scoreContent))]
 
 val readmeScores = router
@@ -66,4 +78,7 @@ readmeSelfDescribing()
   assertEq(signature.answers(0).content.get.value[Columns](), Some(Columns(["player", "points"])))
   val table = compiled(readmeScores)
   assertEq(sent(table, "POST", "/scores", "text/csv", "ann,3"), "200 ann,4")
-  assertEq(sent(table, "POST", "/scores", "text/csv", "ann"), "400 expected a player and a whole number of points")
+  assertEq(
+    sent(table, "POST", "/scores", "text/csv", "ann"),
+    "400 expected a player and a whole number of points",
+  )

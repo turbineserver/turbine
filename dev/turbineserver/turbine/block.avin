@@ -31,11 +31,23 @@ class RouterBlock private (var current: Router)
 
 // Declares a route for `method`, as `Router.route` does. Every verb takes the text its `Router` method
 // takes to describe the route by, `about = "One user"`.
-route(method: string, pattern: string, handler: Handler, about: string | About = "", using block: RouterBlock)
+route(
+    method: string,
+    pattern: string,
+    handler: Handler,
+    about: string | About = "",
+    using block: RouterBlock,
+)
   block.current = block.current.route(method, pattern, handler, about)
 
 // Declares a route for `method` whose request body is streamed, as `Router.streaming` does.
-streaming(method: string, pattern: string, handler: Handler, about: string | About = "", using block: RouterBlock)
+streaming(
+    method: string,
+    pattern: string,
+    handler: Handler,
+    about: string | About = "",
+    using block: RouterBlock,
+)
   block.current = block.current.streaming(method, pattern, handler, about)
 
 // Declares a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
@@ -43,7 +55,7 @@ get(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("GET", pattern, handler, about)
 
 // Declares a route for `POST`.
@@ -51,7 +63,7 @@ post(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("POST", pattern, handler, about)
 
 // Declares a route for `PUT`.
@@ -59,7 +71,7 @@ put(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("PUT", pattern, handler, about)
 
 // Declares a route for `PATCH`.
@@ -67,7 +79,7 @@ patch(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("PATCH", pattern, handler, about)
 
 // Declares a route for `DELETE`.
@@ -75,7 +87,7 @@ delete(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("DELETE", pattern, handler, about)
 
 // Declares a route for `HEAD`.
@@ -83,7 +95,7 @@ head(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("HEAD", pattern, handler, about)
 
 // Declares a route for `OPTIONS`.
@@ -91,23 +103,33 @@ options(
     pattern: string,
     handler: Handler,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) = route("OPTIONS", pattern, handler, about)
 
 // Each verb also takes a typed handler of no parameter, one, two or three, declaring the route as
 // the `Router` method of the same verb does. A lambda whose parameter types are written chooses
 // these; a `Handler` value and a lambda without written types choose the raw verb above.
-get[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+get[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.get(pattern, h, about)
 
-get[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "", using block: RouterBlock) =
+get[A: Input, O: Reply](
+    pattern: string,
+    @sendable h: (A) -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.get(pattern, h, about)
 
 get[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.get(pattern, h, about)
 
@@ -115,21 +137,31 @@ get[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.get(pattern, h, about)
 
-post[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+post[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.post(pattern, h, about)
 
-post[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "", using block: RouterBlock) =
+post[A: Input, O: Reply](
+    pattern: string,
+    @sendable h: (A) -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.post(pattern, h, about)
 
 post[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.post(pattern, h, about)
 
@@ -137,21 +169,31 @@ post[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.post(pattern, h, about)
 
-put[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+put[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.put(pattern, h, about)
 
-put[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "", using block: RouterBlock) =
+put[A: Input, O: Reply](
+    pattern: string,
+    @sendable h: (A) -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.put(pattern, h, about)
 
 put[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.put(pattern, h, about)
 
@@ -159,18 +201,23 @@ put[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.put(pattern, h, about)
 
-patch[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+patch[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.patch(pattern, h, about)
 
 patch[A: Input, O: Reply](
     pattern: string,
     @sendable h: (A) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.patch(pattern, h, about)
 
@@ -178,7 +225,7 @@ patch[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.patch(pattern, h, about)
 
@@ -186,18 +233,23 @@ patch[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.patch(pattern, h, about)
 
-delete[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+delete[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.delete(pattern, h, about)
 
 delete[A: Input, O: Reply](
     pattern: string,
     @sendable h: (A) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.delete(pattern, h, about)
 
@@ -205,7 +257,7 @@ delete[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.delete(pattern, h, about)
 
@@ -213,21 +265,31 @@ delete[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.delete(pattern, h, about)
 
-head[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+head[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.head(pattern, h, about)
 
-head[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "", using block: RouterBlock) =
+head[A: Input, O: Reply](
+    pattern: string,
+    @sendable h: (A) -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.head(pattern, h, about)
 
 head[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.head(pattern, h, about)
 
@@ -235,18 +297,23 @@ head[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.head(pattern, h, about)
 
-options[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "", using block: RouterBlock) =
+options[O: Reply](
+    pattern: string,
+    @sendable h: () -> O,
+    about: string | About = "",
+    using block: RouterBlock,
+) =
   block.current = block.current.options(pattern, h, about)
 
 options[A: Input, O: Reply](
     pattern: string,
     @sendable h: (A) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.options(pattern, h, about)
 
@@ -254,7 +321,7 @@ options[A: Input, B: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.options(pattern, h, about)
 
@@ -262,7 +329,7 @@ options[A: Input, B: Input, C: Input, O: Reply](
     pattern: string,
     @sendable h: (A, B, C) -> O,
     about: string | About = "",
-    using block: RouterBlock
+    using block: RouterBlock,
 ) =
   block.current = block.current.options(pattern, h, about)
 
@@ -283,7 +350,11 @@ mount(prefix: string, child: Router, using block: RouterBlock)
 
 // Mounts the router `body` declares under `prefix`: the block's routes are reached at `prefix`
 // followed by their patterns, and its `use` covers only them.
-scope(prefix: string, body: (using RouterBlock) -> unit, using block: RouterBlock) = mount(prefix, router(body))
+scope(
+    prefix: string,
+    body: (using RouterBlock) -> unit,
+    using block: RouterBlock,
+) = mount(prefix, router(body))
 
 // Places `child` to answer requests for a host `pattern` matches, as `Router.host` does.
 host(pattern: string, child: Router, using block: RouterBlock)
@@ -291,4 +362,8 @@ host(pattern: string, child: Router, using block: RouterBlock)
 
 // Places the router `body` declares to answer requests for a host `pattern` matches, as
 // `Router.host` does: its `use` covers only its own routes.
-host(pattern: string, body: (using RouterBlock) -> unit, using block: RouterBlock) = host(pattern, router(body))
+host(
+    pattern: string,
+    body: (using RouterBlock) -> unit,
+    using block: RouterBlock,
+) = host(pattern, router(body))

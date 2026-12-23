@@ -26,11 +26,13 @@ class Red(val depth: int): Tagged
 // A format answering the values an error carries: `uri|fields`, each `-` where there is none.
 val carried: ErrorFormat = (e, _) -> Response.text(
   e.status,
-  s"${e.value[Why]().map(w -> w.uri).getOrElse("-")}|${e.value[BadFields]().map(f -> f.names.mkString(",")).getOrElse("-")}"
+  s"${e.value[Why]().map(w -> w.uri).getOrElse("-")}|${e.value[BadFields]().map(f -> f.names.mkString(",")).getOrElse("-")}",
 )
 
 // An error carrying both values, with a header given between them.
-val refused: StatusError = StatusError(422, "not valid").withValue(Why("/problems/form")).withHeader("X-Form", "f")
+val refused: StatusError = StatusError(422, "not valid").withValue(
+  Why("/problems/form")
+).withHeader("X-Form", "f")
   .withValue(BadFields(["name", "age"]))
 
 refuse() -> Result[string, StatusError] = Err(refused)
@@ -47,7 +49,7 @@ val refusing: Middleware = _ -> r -> errorResponse(r, refused)
 refusals() -> Router =
   router().get("/err", () -> refuse()).get("/question", () -> refuseThrough()).get("/alone", () -> refused).get(
     "/raw",
-    (r: ServerRequest) -> errorResponse(r, refused)
+    (r: ServerRequest) -> errorResponse(r, refused),
   ).mount("/guarded", router().use(refusing).get("/x", say("x")))
 
 // What `client` answers for every refusal under `prefix`.
@@ -95,7 +97,9 @@ headersAndValues()
     assertEq(e.value[Why](), Some(Why("/a")))
   assertEq(before, after)
 
-@test("values reach the format from a handler's `Err`, `?`, a lone error, a raw handler and a middleware")
+@test(
+  "values reach the format from a handler's `Err`, `?`, a lone error, a raw handler and a middleware"
+)
 everyPath()
   val table = compiled(refusals().errorFormat(carried))
   assertRefusals(TestClient(table), "")
@@ -105,7 +109,9 @@ everyPath()
 
 @test("values reach the format of the router an error's router is mounted in, or its own")
 mountedPaths()
-  val inherited = compiled(router().errorFormat(carried).mount("/a", router().mount("/b", refusals())))
+  val inherited = compiled(
+    router().errorFormat(carried).mount("/a", router().mount("/b", refusals()))
+  )
   assertRefusals(TestClient(inherited), "/a/b")
   val served = TestClient.served(inherited)
   defer served.close()
@@ -124,7 +130,9 @@ plainIgnores()
   assertEq(plainErrors(refused, None).text, "not valid\n")
   assertEq(plainErrors(StatusError(404).withValue(Why("/a")), None).text, "Not Found\n")
   val table = compiled(refusals())
-  val bare = compiled(router().get("/err", () -> StatusError(422, "not valid").withHeader("X-Form", "f")))
+  val bare = compiled(
+    router().get("/err", () -> StatusError(422, "not valid").withHeader("X-Form", "f"))
+  )
   assertEq(TestClient(table).get("/err").text, "not valid\n")
   assertEq(TestClient(table).get("/err").headers, TestClient(bare).get("/err").headers)
 
@@ -141,7 +149,7 @@ ownErrorsCarryNone()
   val table = compiled(
     router().errorFormat(carried).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
       "/trap",
-      () -> trappingReply()
+      () -> trappingReply(),
     )
   )
   val client = TestClient.served(table)
@@ -152,7 +160,7 @@ ownErrorsCarryNone()
   assertEq(client.post("/maybe", "").text, "-|-")
   assertEq(
     StatusError.from(ParamError.Missing("query parameter", "q")),
-    StatusError(400, "the query parameter `q` is missing")
+    StatusError(400, "the query parameter `q` is missing"),
   )
   assert(StatusError.from(NotAForm("a/b", None)).value[Why]().isEmpty)
 

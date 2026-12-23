@@ -15,7 +15,10 @@ import avin.net.http.{Forwarding, Handler, ServerRequest}
 // The middleware believing forwarding headers only from a peer in `trusted`, a list of CIDR blocks
 // (`Cidr` texts) naming the proxies in front of the server, walking at most `maxHops` addresses; as
 // `TrustedProxies(trusted, maxHops).middleware`, and trapping where that traps.
-trustedProxies(trusted: Vector[string], maxHops: int = 32) -> Middleware = TrustedProxies(trusted, maxHops).middleware
+trustedProxies(
+    trusted: Vector[string],
+    maxHops: int = 32,
+) -> Middleware = TrustedProxies(trusted, maxHops).middleware
 
 // A block of IP addresses: an address and the number of its leading bits that a member shares,
 // written `10.0.0.0/8`, `2001:db8::/32` or, for one address, `192.0.2.1` (all the bits). The bits
@@ -65,7 +68,10 @@ class Cidr(val text: string): Sendable
 // The request handed on from a trusted proxy has `remote` set to the client's address, and carries
 // a `Forwarding` giving the peer and what else was learned, which the request's `forwarding`,
 // `scheme` and `host` read. The forwarding headers of a trusted proxy's request are left in place.
-class TrustedProxies(val trusted: Vector[string] = Vector.empty[string](), val maxHops: int = 32): Sendable
+class TrustedProxies(
+    val trusted: Vector[string] = Vector.empty[string](),
+    val maxHops: int = 32,
+): Sendable
   if maxHops < 1 then fail(s"a trusted-proxy hop limit of $maxHops: it is at least one")
 
   private val blocks: Vector[Cidr] = trusted.map(t -> Cidr(t))
@@ -85,7 +91,7 @@ class TrustedProxies(val trusted: Vector[string] = Vector.empty[string](), val m
     peer match
       None -> stripped(request)
       Some(p) ->
-        if !inBlocks(p) then return stripped(request)
+        if not inBlocks(p) then return stripped(request)
         val found = forwardingOf(request, p)
         request.withRemote(Some(found.address)).withValue(found)
 
@@ -93,7 +99,7 @@ class TrustedProxies(val trusted: Vector[string] = Vector.empty[string](), val m
     val text = render(peer)
     val none = Forwarding(text, text, None, None)
     val lines = request.headers.filter(h -> h.0.equalsIgnoreCase("Forwarded")).map(h -> h.1)
-    if !lines.isEmpty
+    if not lines.isEmpty
       return listsOfForwarded(lines.mkString(",")) match
         Some(l) -> walk(peer, l.0, l.1, l.2).getOrElse(none)
         None -> none
@@ -108,13 +114,13 @@ class TrustedProxies(val trusted: Vector[string] = Vector.empty[string](), val m
       peer: Vector[int],
       nodes: Vector[string],
       protos: Vector[string],
-      hosts: Vector[string]
+      hosts: Vector[string],
   ) -> Option[Forwarding]
     if nodes.length > maxHops then return None
     var client = peer
     var i = nodes.length - 1
     var seen = 1
-    while i >= 0 && inBlocks(client)
+    while i >= 0 and inBlocks(client)
       parseNode(nodes(i)) match
         None -> return None
         Some(a) ->
@@ -122,7 +128,14 @@ class TrustedProxies(val trusted: Vector[string] = Vector.empty[string](), val m
           i -= 1
           seen += 1
     val hops = if inBlocks(client) then seen else seen - 1
-    Some(Forwarding(render(peer), render(client), schemeOf(pick(protos, hops)), hostOf(pick(hosts, hops))))
+    Some(
+      Forwarding(
+        render(peer),
+        render(client),
+        schemeOf(pick(protos, hops)),
+        hostOf(pick(hosts, hops)),
+      )
+    )
 
 // `request` without the headers a proxy would have written.
 private stripped(request: ServerRequest) -> ServerRequest = request
@@ -137,7 +150,7 @@ private entries(request: ServerRequest, name: string) -> Vector[string] =
     .filter(h -> h.0.equalsIgnoreCase(name))
     .flatMap(h -> h.1.split(","))
     .map(e -> e.trim)
-    .filter(e -> !e.isEmpty)
+    .filter(e -> not e.isEmpty)
 
 // The entry `hops` places from the end of `values`, the first where there are fewer; empty for none.
 private pick(values: Vector[string], hops: int) -> string =
@@ -148,42 +161,49 @@ private pick(values: Vector[string], hops: int) -> string =
 // The scheme a header gave, in lower case, where it is `http` or `https`.
 private schemeOf(text: string) -> Option[string] =
   val lower = text.toLower
-  if lower == "http" || lower == "https" then Some(lower) else None
+  if lower == "http" or lower == "https" then Some(lower) else None
 
 // The host a header gave, in lower case, where it is a name or IP literal with an optional port.
 private hostOf(text: string) -> Option[string] =
-  if text.isEmpty || text.byteLength > 255 then return None
+  if text.isEmpty or text.byteLength > 255 then return None
   val lower = text.toLower
   if lower.startsWith("[")
     val close = lower.indexOf("]")
     if close < 0 then return None
     val inside = lower.slice(1, close)
     val rest = lower.slice(close + 1, lower.byteLength)
-    val ok = parseV6(inside).isDefined && (
-      rest.isEmpty || (rest.startsWith(":") && isPort(rest.slice(1, rest.byteLength)))
-    )
+    val ok = parseV6(inside).isDefined
+      and (
+        rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength)))
+      )
     return if ok then Some(lower) else None
   val colon = lower.lastIndexOf(":")
   val name = if colon < 0 then lower else lower.slice(0, colon)
-  if colon >= 0 && !isPort(lower.slice(colon + 1, lower.byteLength)) then return None
+  if colon >= 0 and not isPort(lower.slice(colon + 1, lower.byteLength)) then return None
   if name.isEmpty then return None
-  for i in 0 ..< name.byteLength
+  for i in 0..<name.byteLength
     val b = code(name, i)
-    val ok = isDigitCode(b) || (int('a') <= b <= int('z')) || b == int('-') || b == int('.') || b == int('_')
-    if !ok then return None
+    val ok = isDigitCode(b)
+      or (int('a') <= b <= int('z'))
+      or b == int('-')
+      or b == int('.')
+      or b == int('_')
+    if not ok then return None
   Some(lower)
 
 // Whether `s` is a port: one to five digits naming a number up to 65535.
 private isPort(s: string) -> bool
-  if s.isEmpty || s.byteLength > 5 then return false
-  for i in 0 ..< s.byteLength
-    if !isDigitCode(code(s, i)) then return false
+  if s.isEmpty or s.byteLength > 5 then return false
+  for i in 0..<s.byteLength
+    if not isDigitCode(code(s, i)) then return false
   s.toInt() <= 65535
 
 // The `for`, `proto` and `host` of each element of a `Forwarded` value, an empty text where an
 // element has none; `None` where the value is malformed: an unterminated quoted string, a parameter
 // without `=` or with an empty name, or one of the three given twice in an element.
-private listsOfForwarded(value: string) -> Option[(Vector[string], Vector[string], Vector[string])] =
+private listsOfForwarded(value: string) -> Option[
+  (Vector[string], Vector[string], Vector[string]),
+] =
   splitOutside(value, ',') match
     None -> None
     Some(elements) ->
@@ -191,7 +211,7 @@ private listsOfForwarded(value: string) -> Option[(Vector[string], Vector[string
       val protos = Buffer[string]()
       val hosts = Buffer[string]()
       for element in elements
-        if !element.trim.isEmpty
+        if not element.trim.isEmpty
           elementOf(element) match
             None -> return None
             Some(e) ->
@@ -212,7 +232,7 @@ private elementOf(element: string) -> Option[(string, string, string)]
   var seenP = false
   var seenH = false
   for pair in pairs
-    if !pair.trim.isEmpty
+    if not pair.trim.isEmpty
       val eq = pair.indexOf("=")
       if eq < 0 then return None
       val name = pair.slice(0, eq).trim.toLower
@@ -258,8 +278,8 @@ private splitOutside(text: string, separator: char) -> Option[Vector[string]]
 // A parameter value: a token as it is, a quoted string without its quotes and escapes; `None` where
 // a quote is not the whole value or a backslash ends it.
 private unquotedValue(value: string) -> Option[string]
-  if !value.startsWith("\"") then return if value.contains("\"") then None else Some(value)
-  if value.byteLength < 2 || !value.endsWith("\"") then return None
+  if not value.startsWith("\"") then return if value.contains("\"") then None else Some(value)
+  if value.byteLength < 2 or not value.endsWith("\"") then return None
   val inner = value.slice(1, value.byteLength - 1)
   var out = ""
   var i = 0
@@ -281,13 +301,15 @@ private parseNode(text: string) -> Option[Vector[int]]
     val close = t.indexOf("]")
     if close < 0 then return None
     val rest = t.slice(close + 1, t.byteLength)
-    if !(rest.isEmpty || (rest.startsWith(":") && isPort(rest.slice(1, rest.byteLength)))) then return None
+    if not (
+      rest.isEmpty or (rest.startsWith(":") and isPort(rest.slice(1, rest.byteLength)))
+    ) then return None
     return parseAddress(t.slice(1, close))
   val colons = t.split(":").length - 1
   if colons == 0 then return parseAddress(t)
   if colons == 1
     val at = t.indexOf(":")
-    if !isPort(t.slice(at + 1, t.byteLength)) then return None
+    if not isPort(t.slice(at + 1, t.byteLength)) then return None
     return parseAddress(t.slice(0, at))
   parseAddress(t)
 
@@ -299,7 +321,7 @@ private parseAddress(text: string) -> Option[Vector[int]] =
 
 // Whether the sixteen bytes `b` are an IPv4-mapped IPv6 address, `::ffff:a.b.c.d`.
 private isMapped(b: Vector[int]) -> bool =
-  b.length == 16 && b.take(10).forall(x -> x == 0) && b(10) == 255 && b(11) == 255
+  b.length == 16 and b.take(10).forall(x -> x == 0) and b(10) == 255 and b(11) == 255
 
 // An IPv4 address in dotted decimal: four numbers up to 255 without leading zeros.
 private parseV4(s: string) -> Option[Vector[int]]
@@ -307,9 +329,9 @@ private parseV4(s: string) -> Option[Vector[int]]
   if parts.length != 4 then return None
   val out = Buffer[int]()
   for p in parts
-    if p.isEmpty || p.byteLength > 3 || (p.byteLength > 1 && p.startsWith("0")) then return None
-    for i in 0 ..< p.byteLength
-      if !isDigitCode(code(p, i)) then return None
+    if p.isEmpty or p.byteLength > 3 or (p.byteLength > 1 and p.startsWith("0")) then return None
+    for i in 0..<p.byteLength
+      if not isDigitCode(code(p, i)) then return None
     val n = p.toInt()
     if n > 255 then return None
     out.addOne(n)
@@ -319,7 +341,7 @@ private parseV4(s: string) -> Option[Vector[int]]
 // possibly an IPv4 address, with one run of zero groups written `::`.
 private parseV6(s: string) -> Option[Vector[int]]
   val gap = s.indexOf("::")
-  if gap >= 0 && s.indexOf("::", gap + 1) >= 0 then return None
+  if gap >= 0 and s.indexOf("::", gap + 1) >= 0 then return None
   val head = if gap < 0 then s else s.slice(0, gap)
   val tail = if gap < 0 then "" else s.slice(gap + 2, s.byteLength)
   val first = groups(head, gap < 0) match
@@ -328,8 +350,8 @@ private parseV6(s: string) -> Option[Vector[int]]
   val second = groups(tail, true) match
     None -> return None
     Some(g) -> g
-  if gap < 0 && first.length != 8 then return None
-  if gap >= 0 && first.length + second.length > 7 then return None
+  if gap < 0 and first.length != 8 then return None
+  if gap >= 0 and first.length + second.length > 7 then return None
   val zeros = Vector.fill(8 - first.length - second.length, 0)
   val words = first ++ zeros ++ second
   Some(words.flatMap(w -> Vector(w >> 8, w & 255)))
@@ -343,16 +365,16 @@ private groups(s: string, last: bool) -> Option[Vector[int]]
   var k = 0
   for g in parts
     k += 1
-    if last && k == parts.length && g.contains(".")
+    if last and k == parts.length and g.contains(".")
       parseV4(g) match
         None -> return None
         Some(b) ->
           out.addOne(b(0) * 256 + b(1))
           out.addOne(b(2) * 256 + b(3))
     else
-      if g.isEmpty || g.byteLength > 4 then return None
+      if g.isEmpty or g.byteLength > 4 then return None
       var v = 0
-      for i in 0 ..< g.byteLength
+      for i in 0..<g.byteLength
         val d = hexDigitValue(code(g, i))
         if d < 0 then return None
         v = v * 16 + d
@@ -382,7 +404,7 @@ private render(address: Vector[int]) -> string
   while i < 8
     if words(i) == 0
       var j = i
-      while j < 8 && words(j) == 0
+      while j < 8 and words(j) == 0
         j += 1
       if j - i > bestLen
         bestLen = j - i
@@ -403,24 +425,30 @@ private parseCidr(text: string) -> (Vector[int], int)
   val address = parseAddress(addressText) match
     Some(a) -> a
     None -> fail(s"`$text` is not a CIDR block: `$addressText` is not an IP address")
-  val mappedV6 = addressText.contains(":") && address.length == 4
+  val mappedV6 = addressText.contains(":") and address.length == 4
   if slash < 0 then return (address, address.length * 8)
   val prefixText = text.slice(slash + 1, text.byteLength)
-  val bad = prefixText.isEmpty || prefixText.byteLength > 3 || !prefixText.forall(c -> '0' <= c <= '9')
+  val bad = prefixText.isEmpty
+    or prefixText.byteLength > 3
+    or not prefixText.forall(c -> '0' <= c <= '9')
   if bad then fail(s"`$text` is not a CIDR block: `$prefixText` is not a prefix length")
   val written = prefixText.toInt()
   val prefix = if mappedV6 then written - 96 else written
-  if mappedV6 && written < 96 then fail(s"`$text` is not a CIDR block: an IPv4-mapped block's prefix is at least 96")
-  if prefix > address.length * 8 then fail(s"`$text` is not a CIDR block: the prefix is at most ${address.length * 8}")
+  if mappedV6 and written < 96 then fail(
+    s"`$text` is not a CIDR block: an IPv4-mapped block's prefix is at least 96"
+  )
+  if prefix > address.length * 8 then fail(
+    s"`$text` is not a CIDR block: the prefix is at most ${address.length * 8}"
+  )
   (address, prefix)
 
 // Whether `address` is in `block`: of the same family, and equal in the first `prefix` bits.
 private covers(block: Cidr, address: Vector[int]) -> bool
   if address.length != block.network.length then return false
   val whole = block.prefix / 8
-  for i in 0 ..< whole
+  for i in 0..<whole
     if address(i) != block.network(i) then return false
-  val rest = block.prefix % 8
+  val rest = block.prefix rem 8
   if rest == 0 then return true
   val shift = 8 - rest
   (address(whole) >> shift) == (block.network(whole) >> shift)

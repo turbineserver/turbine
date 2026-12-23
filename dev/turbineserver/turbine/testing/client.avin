@@ -28,7 +28,11 @@ import dev.turbineserver.turbine.RouteTable
 
 object TestClient
   // A client answering in-process by `table`'s `handle`, keeping cookies unless `cookies` is false.
-  apply(table: RouteTable, cookies: bool = true) -> TestClient = TestClient(table, server = None, jar = jarOf(cookies))
+  apply(table: RouteTable, cookies: bool = true) -> TestClient = TestClient(
+    table,
+    server = None,
+    jar = jarOf(cookies),
+  )
 
   // A client of `table` served on an ephemeral port of `127.0.0.1` by `RouteTable.serve`, reading
   // buffered bodies within `maxBodyBytes` as the server's setting of that name does, keeping cookies
@@ -45,7 +49,7 @@ object TestClient
 class TestClient private (
     private val table: RouteTable,
     private val server: Option[TcpServer],
-    private val jar: Option[CookieJar]
+    private val jar: Option[CookieJar],
 )
   private val wire = Client(maxRedirects = 0, maxResponseBytes = long.MaxValue, keepAlive = false)
 
@@ -74,7 +78,11 @@ class TestClient private (
   options(target: string) -> Response = request("OPTIONS", target).send()
 
   // The response to `POST target` carrying `body`, as UTF-8, of `contentType`.
-  post(target: string, body: string, contentType: string = "text/plain; charset=utf-8") -> Response =
+  post(
+      target: string,
+      body: string,
+      contentType: string = "text/plain; charset=utf-8",
+  ) -> Response =
     request("POST", target).body(body, contentType).send()
 
   // The response to `PUT target` carrying `body`, as UTF-8, of `contentType`.
@@ -82,7 +90,11 @@ class TestClient private (
     request("PUT", target).body(body, contentType).send()
 
   // The response to `PATCH target` carrying `body`, as UTF-8, of `contentType`.
-  patch(target: string, body: string, contentType: string = "text/plain; charset=utf-8") -> Response =
+  patch(
+      target: string,
+      body: string,
+      contentType: string = "text/plain; charset=utf-8",
+  ) -> Response =
     request("PATCH", target).body(body, contentType).send()
 
   // A request of `method` for `target` with no headers and no body, which its `send` sends by this
@@ -98,7 +110,11 @@ class TestClient private (
     val headers = held match
       Some(c) -> request.headers :+ ("Cookie", c)
       None -> request.headers
-    val response = if server.isDefined then overWire(url, request, headers) else inProcess(request, headers)
+    val response = if server.isDefined then overWire(
+      url,
+      request,
+      headers,
+    ) else inProcess(request, headers)
     jar match
       Some(j) ->
         for (name, value) in response.headers
@@ -113,27 +129,38 @@ class TestClient private (
       None -> ()
 
   private inProcess(r: TestRequest, given: Vector[(string, string)]) -> Response
-    val sized = if r.content.length > 0 then defaulted(given, "Content-Length", s"${r.content.length}") else given
+    val sized = if r.content.length > 0 then defaulted(
+      given,
+      "Content-Length",
+      s"${r.content.length}",
+    ) else given
     val request = ServerRequest(
       r.method,
       r.target,
       defaulted(sized, "Host", "localhost"),
       r.content,
-      remote = Some(r.address.getOrElse("127.0.0.1"))
+      remote = Some(r.address.getOrElse("127.0.0.1")),
     )
     if table.streamsBody(request) then fail(
       s"`${r.method} ${r.target}` reaches a route streaming its request body, which only a connection carries: test it with `TestClient.served`"
     )
     val response = table.handle(request)
     if r.method == "HEAD"
-      return Response(response.status, response.reason, response.headers, Array.empty[byte](), None, response.upgraded)
+      return Response(
+        response.status,
+        response.reason,
+        response.headers,
+        Array.empty[byte](),
+        None,
+        response.upgraded,
+      )
     if response.streamed.isDefined then fail(
       s"`${r.method} ${r.target}` is answered with a streamed body, which only a connection carries: test it with `TestClient.served`"
     )
     response
 
   private overWire(url: string, r: TestRequest, headers: Vector[(string, string)]) -> Response
-    if r.address is Some(a) && a != "127.0.0.1" then fail(
+    if r.address is Some(a) and a != "127.0.0.1" then fail(
       s"a served table's requests come from 127.0.0.1, not $a: test a request from another address in-process"
     )
     wire.send(Request(r.method, url, headers, r.content).withoutDecoding()) match
@@ -141,7 +168,11 @@ class TestClient private (
       Err(e) -> fail(s"`${r.method} ${r.target}` got no response: ${e.message}")
 
 // `headers` with `name: value` added where they hold no header of that name.
-private defaulted(headers: Vector[(string, string)], name: string, value: string) -> Vector[(string, string)] =
+private defaulted(
+    headers: Vector[(string, string)],
+    name: string,
+    value: string,
+) -> Vector[(string, string)] =
   if headers.exists(h -> h.0.equalsIgnoreCase(name)) then headers else headers :+ (name, value)
 
 // A request a `TestClient` sends: its method, its target, its headers in order, its body and the
@@ -152,7 +183,7 @@ class TestRequest private (
     val target: string,
     val headers: Vector[(string, string)],
     val content: Array[byte],
-    val address: Option[string]
+    val address: Option[string],
 )
   // The request with the header `name: value` added after the ones it has.
   header(name: string, value: string) -> TestRequest = TestRequest(
@@ -161,7 +192,7 @@ class TestRequest private (
     target,
     headers :+ (name, value),
     content,
-    address
+    address,
   )
 
   // The request with the query parameter `name=value` added after any its target has, each encoded by
@@ -169,12 +200,26 @@ class TestRequest private (
   query(name: string, value: string) -> TestRequest
     val joiner = if target.indexOf(
       '?'
-    ) < 0 then "?" else if target.endsWith("?") || target.endsWith("&") then "" else "&"
-    TestRequest(client, method, s"$target$joiner${Url.encode(name)}=${Url.encode(value)}", headers, content, address)
+    ) < 0 then "?" else if target.endsWith("?") or target.endsWith("&") then "" else "&"
+    TestRequest(
+      client,
+      method,
+      s"$target$joiner${Url.encode(name)}=${Url.encode(value)}",
+      headers,
+      content,
+      address,
+    )
 
   // The request coming from the client at `address`, as the server reads a connection's peer: what a
   // middleware reading `remote` sees. In-process only; a served client traps on another address.
-  remote(address: string) -> TestRequest = TestRequest(client, method, target, headers, content, Some(address))
+  remote(address: string) -> TestRequest = TestRequest(
+    client,
+    method,
+    target,
+    headers,
+    content,
+    Some(address),
+  )
 
   // The request carrying `bytes` as its body, of `contentType`, its only `Content-Type`.
   body(bytes: Array[byte], contentType: string) -> TestRequest =
@@ -182,9 +227,9 @@ class TestRequest private (
       client,
       method,
       target,
-      headers.filter(h -> !h.0.equalsIgnoreCase("Content-Type")) :+ ("Content-Type", contentType),
+      headers.filter(h -> not h.0.equalsIgnoreCase("Content-Type")) :+ ("Content-Type", contentType),
       bytes,
-      address
+      address,
     )
 
   // The request carrying `text`, as UTF-8, as its body, of `contentType`.
@@ -197,7 +242,7 @@ class TestRequest private (
   // `Url.formEncode`.
   form(pairs: Vector[(string, string)]) -> TestRequest = body(
     Url.formEncode(pairs),
-    "application/x-www-form-urlencoded"
+    "application/x-www-form-urlencoded",
   )
 
   // The response the client answers the request with.

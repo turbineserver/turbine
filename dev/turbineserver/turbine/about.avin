@@ -30,7 +30,7 @@ data About(
     description: string = "",
     tags: Vector[string] = Vector.empty[string](),
     name: string = "",
-    parameters: Map[string, string] = Map.empty[string, string]()
+    parameters: Map[string, string] = Map.empty[string, string](),
 )
 
 // Describes the parameter that the field of a `Query` or `RouteData` type it marks reads, for every
@@ -41,11 +41,13 @@ data Describe(text: string)
 impl Annotation for Describe
 
 // The text `f` is marked with by `@Describe`, empty where it has none.
-private describedAs(f: FieldShape) -> string = f.annotation[Describe]().map(d -> d.text).getOrElse("")
+private describedAs(
+    f: FieldShape
+) -> string = f.annotation[Describe]().map(d -> d.text).getOrElse("")
 
 // The first text of `readings` that is not empty, or empty where they have none.
 private firstDescription(readings: Vector[Parameter]) -> string =
-  readings.map(p -> p.description).find(d -> !d.isEmpty).getOrElse("")
+  readings.map(p -> p.description).find(d -> not d.isEmpty).getOrElse("")
 
 // The text a verb was given, `None` where it was given none.
 private attached(about: string | About) -> Option[About] = about match
@@ -68,7 +70,13 @@ data Place
 // nothing reads or whose input does not say its type. `description` says what it is, empty where
 // nothing describes it: the route's `About.parameters` text of its name where there is one, and
 // otherwise the first text the handler's types give it, in the order the handler reads them.
-data Parameter(name: string, place: Place, types: Vector[FieldType], required: bool, description: string = "")
+data Parameter(
+    name: string,
+    place: Place,
+    types: Vector[FieldType],
+    required: bool,
+    description: string = "",
+)
 
 // Where an input of the source `s`, which reads the path, reads it.
 private placeOf(s: Source) -> Place = if s == FromRest then InRest else InPath
@@ -78,15 +86,15 @@ private placeOf(s: Source) -> Place = if s == FromRest then InRest else InPath
 private merged(readings: Vector[Parameter]) -> Vector[Parameter]
   val out = Buffer[Parameter]()
   for r in readings
-    if !out.exists(p -> p.place == r.place && p.name == r.name)
-      val same = readings.filter(p -> p.place == r.place && p.name == r.name)
+    if not out.exists(p -> p.place == r.place and p.name == r.name)
+      val same = readings.filter(p -> p.place == r.place and p.name == r.name)
       out.addOne(
         Parameter(
           r.name,
           r.place,
           same.flatMap(p -> p.types).distinct,
           same.exists(p -> p.required),
-          firstDescription(same)
+          firstDescription(same),
         )
       )
   out.toVector
@@ -113,7 +121,10 @@ class Content private (val contentType: string, private val values: Vector[Carri
 // Two contents are equal where their content types and their values are, whatever order the values
 // were given in.
 impl Eq for Content
-  equals(other: Content) -> bool = contentType == other.contentType && sameCarried(values, other.values)
+  equals(other: Content) -> bool = contentType == other.contentType and sameCarried(
+    values,
+    other.values,
+  )
 
 impl Hash for Content
   hash() -> long = contentType.hash()
@@ -135,7 +146,7 @@ private data Told(
     parameters: Vector[Parameter],
     bodies: Vector[Source],
     contents: Vector[Content],
-    answers: Vector[Answer]
+    answers: Vector[Answer],
 )
 
 impl Told
@@ -144,22 +155,29 @@ impl Told
     parameters ++ other.parameters,
     bodies ++ other.bodies,
     contents ++ other.contents,
-    answers ++ other.answers
+    answers ++ other.answers,
   )
 
 // What the input `A` says of itself, read from the route parameter `at` where it is read by position.
 private toldIn[A: Input](at: string) -> Told
   val here =
-    if isPositional(A.source()) then Vector(Parameter(at, placeOf(A.source()), A.valueType().toVector, true))
+    if isPositional(A.source()) then Vector(
+      Parameter(at, placeOf(A.source()), A.valueType().toVector, true)
+    )
     else Vector.empty[Parameter]()
-  Told(here ++ A.parameters(), bodyOf(A.source()) ++ A.bodies(), A.contents(), Vector.empty[Answer]())
+  Told(
+    here ++ A.parameters(),
+    bodyOf(A.source()) ++ A.bodies(),
+    A.contents(),
+    Vector.empty[Answer](),
+  )
 
 // What the reply `O` says of itself.
 private toldOut[O: Reply]() -> Told = Told(
   Vector.empty[Parameter](),
   Vector.empty[Source](),
   Vector.empty[Content](),
-  O.answers()
+  O.answers(),
 )
 
 // What a typed handler reads and answers, as the types it is declared with say. Each member asks those
@@ -173,7 +191,9 @@ class Signature private (private val told: @sendable () -> Told): Sendable
   // does not say whether the handler reads the request's body.
   body -> Option[RequestBody]
     val t = told()
-    if t.bodies.isEmpty then None else Some(RequestBody(t.bodies.contains(FromStream), t.contents.distinct))
+    if t.bodies.isEmpty then None else Some(
+      RequestBody(t.bodies.contains(FromStream), t.contents.distinct)
+    )
 
   // The answers the result's type tells of, each once; empty where it tells of none. The errors
   // turbine answers itself, such as the `400` for a parameter that does not read, are not among them.
@@ -187,10 +207,10 @@ impl Endpoint
   parameters -> Vector[Parameter]
     val read = signature.map(s -> s.parameters).getOrElse(Vector.empty[Parameter]())
     val segs = parsed(pattern).ok.getOrElse(Vector.empty[Seg]())
-    val bound = segs.filter(s -> !isLiteral(s)).map(s ->
+    val bound = segs.filter(s -> not isLiteral(s)).map(s ->
       val name = boundName(s).getOrElse("")
       val place = if isRest(s) then InRest else InPath
-      val same = read.filter(p -> p.place == place && p.name == name)
+      val same = read.filter(p -> p.place == place and p.name == name)
       Parameter(name, place, same.flatMap(p -> p.types), true, firstDescription(same))
     )
     val given = about.map(a -> a.parameters).getOrElse(Map.empty[string, string]())
@@ -202,20 +222,32 @@ impl Endpoint
 // the order of their names; empty where the pattern is malformed, which `compile` reports on its own.
 private unknownDescribed(e: Endpoint) -> Vector[string]
   val given = e.about.map(a -> a.parameters.keys.toVector).getOrElse(Vector.empty[string]())
-  if given.isEmpty || parsed(e.pattern).ok.isEmpty then return Vector.empty[string]()
+  if given.isEmpty or parsed(e.pattern).ok.isEmpty then return Vector.empty[string]()
   val names = e.parameters.map(p -> p.name)
-  given.filter(n -> !names.contains(n)).sorted
+  given.filter(n -> not names.contains(n)).sorted
 
 // Gathers what a `RouteData` type's fields say of what they read, field by field; `RouteData`'s
 // template walks with it.
-class FieldDescriber(val parameters: Vector[Parameter], val contents: Vector[Content]): ShapeTypeVisitor
+class FieldDescriber(
+    val parameters: Vector[Parameter],
+    val contents: Vector[Content],
+): ShapeTypeVisitor
   override variant(v: VariantShape) -> FieldDescriber = self
 
   field[F: Input](f: FieldShape) -> FieldDescriber
-    if !isPositional(F.source()) then FieldDescriber(parameters ++ F.parameters(), contents ++ F.contents())
+    if not isPositional(F.source()) then FieldDescriber(
+      parameters ++ F.parameters(),
+      contents ++ F.contents(),
+    )
     else if f.has(Bound)
       val read =
-        Parameter(f.name, placeOf(F.source()), Vector(F.valueType().getOrElse(f.fieldType)), true, describedAs(f))
+        Parameter(
+          f.name,
+          placeOf(F.source()),
+          Vector(F.valueType().getOrElse(f.fieldType)),
+          true,
+          describedAs(f),
+        )
       FieldDescriber(parameters :+ read, contents)
     else self
 
@@ -227,5 +259,5 @@ class QueryDescriber(val parameters: Vector[Parameter]): ShapeTypeVisitor
 
   field[F: FromParam](f: FieldShape) -> QueryDescriber
     val read = if f.fieldType.isOption() then f.fieldType.arguments(0) else f.fieldType
-    val required = !f.hasDefault && F.whenMissing().isEmpty
+    val required = not f.hasDefault and F.whenMissing().isEmpty
     QueryDescriber(parameters :+ Parameter(f.name, InQuery, Vector(read), required, describedAs(f)))

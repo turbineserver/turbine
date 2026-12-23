@@ -20,18 +20,30 @@ val readmeHostsApp = router
 val readmeHostsBuilt = router()
   .get("/", _ -> Response.text(200, "the main site"))
   .host("api.example.com", router().use(readmeHostsTraced).get("/users/:id", readmeHostsUser))
-  .host("*.example.com", router().get("/", r -> Response.text(200, s"the site of ${r.host.getOrElse("-")}")))
+  .host(
+    "*.example.com",
+    router().get("/", r -> Response.text(200, s"the site of ${r.host.getOrElse("-")}")),
+  )
 
 @test("the README's sites: the API host, the `*` host and the main site, in both forms")
 readmeHosts()
   for app in [readmeHostsApp, readmeHostsBuilt]
     val client = TestClient(app.compile().ok.get)
     val user = client.request("GET", "/users/7").header("Host", "API.example.com:8443").send()
-    assertEq(s"${user.status} ${user.text.trim} ${user.header("X-Traced").getOrElse("-")}", "200 user 7 yes")
+    assertEq(
+      s"${user.status} ${user.text.trim} ${user.header("X-Traced").getOrElse("-")}",
+      "200 user 7 yes",
+    )
     assertEq(
       client.request("GET", "/").header("Host", "blog.example.com").send().text.trim,
-      "the site of blog.example.com"
+      "the site of blog.example.com",
     )
-    assertEq(client.request("GET", "/users/7").header("Host", "blog.example.com").send().status, 404)
+    assertEq(
+      client.request("GET", "/users/7").header("Host", "blog.example.com").send().status,
+      404,
+    )
     assertEq(client.get("/").text.trim, "the main site")
-    assertEq(client.request("GET", "/").header("Host", "example.com").send().text.trim, "the main site")
+    assertEq(
+      client.request("GET", "/").header("Host", "example.com").send().text.trim,
+      "the main site",
+    )

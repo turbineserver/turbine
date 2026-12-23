@@ -35,7 +35,7 @@ private data Declared(
     handler: Handler,
     streams: bool,
     typed: Option[Typed],
-    about: Option[About]
+    about: Option[About],
 )
 
 // A router mounted under `prefix`, answering only requests for a host `host` matches where it
@@ -55,7 +55,7 @@ data Endpoint(
     streams: bool,
     host: Option[string],
     about: Option[About],
-    signature: Option[Signature]
+    signature: Option[Signature],
 )
 
 impl Endpoint
@@ -104,7 +104,7 @@ router() -> Router = Router(
   Vector.empty[Middleware](),
   Vector.empty[Mount](),
   Vector.empty[bool](),
-  None
+  None,
 )
 
 // A tree of routes: those this router declares, the middleware that covers them, the format their
@@ -115,7 +115,7 @@ class Router private (
     private val wraps: Vector[Middleware],
     private val mounts: Vector[Mount],
     private val order: Vector[bool],
-    private val format: Option[ErrorFormat]
+    private val format: Option[ErrorFormat],
 ): Sendable
   // The router with a route for `method`, a token such as `GET`, answering requests whose path
   // matches `pattern`, which begins with `/`. `about` is the text describing the route that its
@@ -129,7 +129,12 @@ class Router private (
   // before its handler is called, within the server's `maxBodyBytes`. The table's `streamsBody` tells
   // the server which requests a streamed route answers, and `RouteTable.serve` gives it to the server.
   // A typed handler streams by taking a `BodyStream`, through the verbs.
-  streaming(method: string, pattern: string, handler: Handler, about: string | About = "") -> Router =
+  streaming(
+      method: string,
+      pattern: string,
+      handler: Handler,
+      about: string | About = "",
+  ) -> Router =
     declaring(Declared(method, pattern, handler, true, None, attached(about)))
 
   // The router with a route for `method` answered by a typed handler, streaming its body where the
@@ -138,39 +143,61 @@ class Router private (
     declaring(Declared(method, pattern, t.handler, t.reads.streams, Some(t), attached(about)))
 
   // The router with the route `d` after those it has.
-  private declaring(d: Declared) -> Router = Router(declared :+ d, wraps, mounts, order :+ false, format)
+  private declaring(d: Declared) -> Router = Router(
+    declared :+ d,
+    wraps,
+    mounts,
+    order :+ false,
+    format,
+  )
 
   // The router with a route for `GET`, which answers `HEAD` too where no `HEAD` route matches.
-  get(pattern: string, handler: Handler, about: string | About = "") -> Router = route("GET", pattern, handler, about)
+  get(
+      pattern: string,
+      handler: Handler,
+      about: string | About = "",
+  ) -> Router = route("GET", pattern, handler, about)
 
   // The router with a route for `POST`.
-  post(pattern: string, handler: Handler, about: string | About = "") -> Router = route("POST", pattern, handler, about)
+  post(
+      pattern: string,
+      handler: Handler,
+      about: string | About = "",
+  ) -> Router = route("POST", pattern, handler, about)
 
   // The router with a route for `PUT`.
-  put(pattern: string, handler: Handler, about: string | About = "") -> Router = route("PUT", pattern, handler, about)
+  put(
+      pattern: string,
+      handler: Handler,
+      about: string | About = "",
+  ) -> Router = route("PUT", pattern, handler, about)
 
   // The router with a route for `PATCH`.
   patch(
       pattern: string,
       handler: Handler,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = route("PATCH", pattern, handler, about)
 
   // The router with a route for `DELETE`.
   delete(
       pattern: string,
       handler: Handler,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = route("DELETE", pattern, handler, about)
 
   // The router with a route for `HEAD`.
-  head(pattern: string, handler: Handler, about: string | About = "") -> Router = route("HEAD", pattern, handler, about)
+  head(
+      pattern: string,
+      handler: Handler,
+      about: string | About = "",
+  ) -> Router = route("HEAD", pattern, handler, about)
 
   // The router with a route for `OPTIONS`.
   options(
       pattern: string,
       handler: Handler,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = route("OPTIONS", pattern, handler, about)
 
   // Each verb also takes a typed handler of no parameter, one, two or three, the router answering
@@ -180,117 +207,165 @@ class Router private (
   get[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("GET", pattern, typed(pattern, h), about)
-  get[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  get[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("GET", pattern, typed(pattern, h), about)
-  get[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, about: string | About = "") -> Router =
+  get[A: Input, B: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A, B) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("GET", pattern, typed(pattern, h), about)
   get[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("GET", pattern, typed(pattern, h), about)
 
   post[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("POST", pattern, typed(pattern, h), about)
-  post[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  post[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("POST", pattern, typed(pattern, h), about)
-  post[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, about: string | About = "") -> Router =
+  post[A: Input, B: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A, B) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("POST", pattern, typed(pattern, h), about)
   post[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("POST", pattern, typed(pattern, h), about)
 
   put[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("PUT", pattern, typed(pattern, h), about)
-  put[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  put[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("PUT", pattern, typed(pattern, h), about)
-  put[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, about: string | About = "") -> Router =
+  put[A: Input, B: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A, B) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("PUT", pattern, typed(pattern, h), about)
   put[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("PUT", pattern, typed(pattern, h), about)
 
   patch[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("PATCH", pattern, typed(pattern, h), about)
-  patch[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  patch[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("PATCH", pattern, typed(pattern, h), about)
-  patch[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, about: string | About = "") -> Router =
+  patch[A: Input, B: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A, B) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("PATCH", pattern, typed(pattern, h), about)
   patch[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("PATCH", pattern, typed(pattern, h), about)
 
   delete[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("DELETE", pattern, typed(pattern, h), about)
-  delete[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  delete[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("DELETE", pattern, typed(pattern, h), about)
   delete[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("DELETE", pattern, typed(pattern, h), about)
   delete[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("DELETE", pattern, typed(pattern, h), about)
 
   head[O: Reply](
       pattern: string,
       @sendable h: () -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router = typedRoute("HEAD", pattern, typed(pattern, h), about)
-  head[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  head[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("HEAD", pattern, typed(pattern, h), about)
-  head[A: Input, B: Input, O: Reply](pattern: string, @sendable h: (A, B) -> O, about: string | About = "") -> Router =
+  head[A: Input, B: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A, B) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("HEAD", pattern, typed(pattern, h), about)
   head[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("HEAD", pattern, typed(pattern, h), about)
 
   options[O: Reply](pattern: string, @sendable h: () -> O, about: string | About = "") -> Router =
     typedRoute("OPTIONS", pattern, typed(pattern, h), about)
-  options[A: Input, O: Reply](pattern: string, @sendable h: (A) -> O, about: string | About = "") -> Router =
+  options[A: Input, O: Reply](
+      pattern: string,
+      @sendable h: (A) -> O,
+      about: string | About = "",
+  ) -> Router =
     typedRoute("OPTIONS", pattern, typed(pattern, h), about)
   options[A: Input, B: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("OPTIONS", pattern, typed(pattern, h), about)
   options[A: Input, B: Input, C: Input, O: Reply](
       pattern: string,
       @sendable h: (A, B, C) -> O,
-      about: string | About = ""
+      about: string | About = "",
   ) -> Router =
     typedRoute("OPTIONS", pattern, typed(pattern, h), about)
 
@@ -299,7 +374,13 @@ class Router private (
   // prefix it is mounted at that no route answers, which the table answers `404` or `405` through
   // it; and no request outside it. The middleware run in the order written, the first outermost,
   // after any this router already has and inside any of the routers it is mounted in.
-  use(middleware: Middleware*) -> Router = Router(declared, wraps ++ middleware, mounts, order, format)
+  use(middleware: Middleware*) -> Router = Router(
+    declared,
+    wraps ++ middleware,
+    mounts,
+    order,
+    format,
+  )
 
   // The router with `errors` rendering every error answered in its subtree, in place of any format it
   // set before: the errors of its own routes and of every router mounted under it that sets none of
@@ -320,7 +401,7 @@ class Router private (
     wraps,
     mounts :+ Mount(prefix, child, None),
     order :+ true,
-    format
+    format,
   )
 
   // The router with `child` answering requests for a host `pattern` matches, at this router's own
@@ -341,7 +422,7 @@ class Router private (
     wraps,
     mounts :+ Mount("/", child, Some(pattern)),
     order :+ true,
-    format
+    format,
   )
 
   // Every route of the tree with its full pattern and the middleware covering it, in the order the
@@ -399,10 +480,10 @@ class Router private (
             e.pattern,
             segs,
             handler,
-            segs.exists(s -> !isLiteral(s)),
+            segs.exists(s -> not isLiteral(s)),
             p.chain,
             e.streams,
-            e.host
+            e.host,
           )
           val key = e.host.getOrElse("") + " " + e.method + " " + segs.map(shapeOf).mkString("/")
           seen.get(key) match
@@ -410,13 +491,21 @@ class Router private (
             None ->
               seen = seen.updated(key, leaf)
               leaves.addOne(leaf)
-    if !problems.isEmpty then return Err(problems.toVector)
+    if not problems.isEmpty then return Err(problems.toVector)
     val all = leaves.toVector
     val places = scopes.toVector
     val rootChain = places(0).chain
-    val sites = HashMap.from(places.flatMap(s -> s.host.toVector).distinct.map(h -> (h, siteOf(all, places, Some(h)))))
+    val sites = HashMap.from(
+      places.flatMap(s -> s.host.toVector).distinct.map(h -> (h, siteOf(all, places, Some(h))))
+    )
     Ok(
-      RouteTable(siteOf(all, places, None), sites, found.toVector.map(p -> p.endpoint), formatOf(rootChain), rootChain)
+      RouteTable(
+        siteOf(all, places, None),
+        sites,
+        found.toVector.map(p -> p.endpoint),
+        formatOf(rootChain),
+        rootChain,
+      )
     )
 
   // Adds this router's routes under `prefix` to `found`, answering for `host` and covered by `outer`
@@ -429,7 +518,7 @@ class Router private (
       outer: Vector[Wrap],
       found: Buffer[Placed],
       scopes: Buffer[Scope],
-      problems: Buffer[RouteError]
+      problems: Buffer[RouteError],
   )
     val id = scopes.length
     val chain = outer ++ wraps.map(m -> Around(id, m)) ++ format.map(f -> Renders(id, f)).toVector
@@ -448,7 +537,9 @@ class Router private (
               Err(problem) -> problems.addOne(BadHost(at, written, problem))
               Ok(pattern) ->
                 if host is Some(enclosing) then problems.addOne(NestedHost(enclosing, written))
-                else if scopes.exists(s -> s.host == Some(pattern)) then problems.addOne(DuplicateHost(pattern))
+                else if scopes.exists(
+                  s -> s.host == Some(pattern)
+                ) then problems.addOne(DuplicateHost(pattern))
                 else m.router.collect(prefix, Some(pattern), chain, found, scopes, problems)
           None ->
             prefixProblem(m.prefix) match
@@ -459,20 +550,31 @@ class Router private (
                 chain,
                 found,
                 scopes,
-                problems
+                problems,
               )
       else
         val d = declared(nextRoute)
         nextRoute = nextRoute + 1
         val full = joined(prefix, d.pattern)
-        if !isToken(d.method) then problems.addOne(BadMethod(d.method, full))
-        else if !d.pattern.startsWith("/") then problems.addOne(MalformedPattern(d.method, full, NoLeadingSlash))
+        if not isToken(d.method) then problems.addOne(BadMethod(d.method, full))
+        else if not d.pattern.startsWith("/") then problems.addOne(
+          MalformedPattern(d.method, full, NoLeadingSlash)
+        )
         else
           d.typed.flatMap(t -> misfit(d.pattern, full, t.reads)) match
             Some(problem) -> problems.addOne(HandlerMismatch(d.method, full, problem))
             None -> ()
           val signature = d.typed.map(t -> t.signature)
-          val endpoint = Endpoint(d.method, full, d.handler, middleware, d.streams, host, d.about, signature)
+          val endpoint = Endpoint(
+            d.method,
+            full,
+            d.handler,
+            middleware,
+            d.streams,
+            host,
+            d.about,
+            signature,
+          )
           for name in unknownDescribed(endpoint)
             problems.addOne(UnknownDescribedParameter(d.method, full, name))
           found.addOne(Placed(endpoint, chain))
@@ -487,16 +589,18 @@ private hostPattern(written: string) -> Result[string, string]
   if pattern.charCount > 253 then return Err("it is longer than 253 characters")
   for (label, i) in pattern.split(".").zipWithIndex
     if label.isEmpty then return Err("it has an empty label")
-    if label != "*" || i > 0
+    if label != "*" or i > 0
       if label.exists(c -> c == '*') then return Err("`*` stands only as its first label")
       if label.charCount > 63 then return Err(s"its label `$label` is longer than 63 characters")
-      if !label.forall(isLabelChar) then return Err(
+      if not label.forall(isLabelChar) then return Err(
         s"its label `$label` holds a character other than a letter, a digit or `-`"
       )
-      if label.startsWith("-") || label.endsWith("-") then return Err(s"its label `$label` begins or ends with `-`")
+      if label.startsWith("-") or label.endsWith("-") then return Err(
+        s"its label `$label` begins or ends with `-`"
+      )
   Ok(pattern)
 
-private isLabelChar(c: char) -> bool = 'a' <= c <= 'z' || '0' <= c <= '9' || c == '-'
+private isLabelChar(c: char) -> bool = 'a' <= c <= 'z' or '0' <= c <= '9' or c == '-'
 
 // The name a request's host gives, as host patterns are compared: lower-cased, without its port
 // and a trailing `.`; an IPv6 address keeps its brackets.
@@ -532,10 +636,10 @@ private joined(prefix: string, pattern: string) -> string =
   if prefix.isEmpty then pattern else if pattern == "/" then prefix else prefix + pattern
 
 // Whether `method` is a token, as RFC 9110 § 5.6.2 defines one.
-private isToken(method: string) -> bool = !method.isEmpty && method.forall(isTokenChar)
+private isToken(method: string) -> bool = not method.isEmpty and method.forall(isTokenChar)
 
 private isTokenChar(c: char) -> bool =
-  'a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9' || "!#$%&'*+-.^_`|~".exists(t -> t == c)
+  'a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or "!#$%&'*+-.^_`|~".exists(t -> t == c)
 
 // A pattern's segment.
 private data Seg
@@ -588,7 +692,7 @@ private parsed(pattern: string) -> Result[Vector[Seg], PatternProblem]
     boundName(seg) match
       Some("") -> return Err(EmptyParameterName)
       Some(name) ->
-        if isRest(seg) && i < segs.length - 1 then return Err(RestNotLast(name))
+        if isRest(seg) and i < segs.length - 1 then return Err(RestNotLast(name))
         if names.contains(name) then return Err(DuplicateParameter(name))
         names.addOne(name)
       None -> ()
@@ -597,11 +701,11 @@ private parsed(pattern: string) -> Result[Vector[Seg], PatternProblem]
 // What is wrong with a mount prefix, `None` where nothing is.
 private prefixProblem(prefix: string) -> Option[PatternProblem]
   if prefix == "/" then return None
-  if !prefix.startsWith("/") then return Some(NoLeadingSlash)
+  if not prefix.startsWith("/") then return Some(NoLeadingSlash)
   if prefix.endsWith("/") then return Some(TrailingSlash)
   for seg in prefix.split("/").drop(1).map(segmentOf)
     seg match
-      Rest(name) -> if !name.isEmpty then return Some(RestInPrefix(name))
+      Rest(name) -> if not name.isEmpty then return Some(RestInPrefix(name))
       _ -> ()
   parsed(prefix).err
 
@@ -665,17 +769,37 @@ data RouteError
 impl Error for RouteError
   message -> string = self match
     BadMethod(method, pattern) -> s"`$method` is not an HTTP method, in the route of `$pattern`"
-    MalformedPattern(method, pattern, problem) -> s"the route $method `$pattern` is malformed: $problem"
-    BadPrefix(at, prefix, problem) -> s"the mount prefix `$prefix` under `$at` is malformed: $problem"
+    MalformedPattern(
+      method,
+      pattern,
+      problem,
+    ) -> s"the route $method `$pattern` is malformed: $problem"
+    BadPrefix(
+      at,
+      prefix,
+      problem,
+    ) -> s"the mount prefix `$prefix` under `$at` is malformed: $problem"
     DuplicateRoute(method, pattern) -> s"the route $method `$pattern` is declared more than once"
-    SamePaths(method, first, second) -> s"the routes $method `$first` and $method `$second` match the same paths"
-    HandlerMismatch(method, pattern, problem) -> s"the route $method `$pattern` does not fit its handler: $problem"
+    SamePaths(
+      method,
+      first,
+      second,
+    ) -> s"the routes $method `$first` and $method `$second` match the same paths"
+    HandlerMismatch(
+      method,
+      pattern,
+      problem,
+    ) -> s"the route $method `$pattern` does not fit its handler: $problem"
     UnknownDescribedParameter(
       method,
       pattern,
-      name
+      name,
     ) -> s"the route $method `$pattern` describes the parameter `$name`, which it does not have"
-    BadHost(at, pattern, problem) -> s"the host pattern `$pattern` under `$at` is malformed: $problem"
+    BadHost(
+      at,
+      pattern,
+      problem,
+    ) -> s"the host pattern `$pattern` under `$at` is malformed: $problem"
     NestedHost(outer, inner) -> s"the host `$inner` stands inside the host `$outer`"
     DuplicateHost(pattern) -> s"the host `$pattern` is given more than once"
 
@@ -693,7 +817,7 @@ private data Leaf(
     binds: bool,
     chain: Vector[Wrap],
     streams: bool,
-    host: Option[string]
+    host: Option[string],
 )
 
 private val noParams: Vector[(string, string)] = Vector.empty[(string, string)]()
@@ -701,7 +825,7 @@ private val noParams: Vector[(string, string)] = Vector.empty[(string, string)](
 impl Leaf
   // The parameters the route binds from `segments`, which its pattern matches.
   bind(segments: Vector[string]) -> Vector[(string, string)]
-    if !binds then return noParams
+    if not binds then return noParams
     val out = Buffer[(string, string)]()
     for (seg, i) in segs.zipWithIndex
       seg match
@@ -717,7 +841,7 @@ private data Node(
     ends: HashMap[string, Leaf],
     literals: HashMap[string, Node],
     param: Option[Node],
-    rests: HashMap[string, Leaf]
+    rests: HashMap[string, Leaf],
 )
 
 // The trie of `leaves`, whose segments before `depth` are those leading to it.
@@ -725,15 +849,19 @@ private built(leaves: Vector[Leaf], depth: int) -> Node
   val ends = leaves.filter(l -> l.segs.length == depth)
   val deeper = leaves.filter(l -> l.segs.length > depth)
   val params = deeper.filter(l -> isParam(l.segs(depth)))
-  val literals = deeper.filter(l -> isLiteral(l.segs(depth))).groupBy(l -> literalText(l.segs(depth)))
+  val literals = deeper.filter(l -> isLiteral(l.segs(depth))).groupBy(
+    l -> literalText(l.segs(depth))
+  )
   Node(
     byMethod(ends),
     HashMap.from(literals).mapValues(group -> built(group, depth + 1)),
     if params.isEmpty then None else Some(built(params, depth + 1)),
-    byMethod(deeper.filter(l -> isRest(l.segs(depth))))
+    byMethod(deeper.filter(l -> isRest(l.segs(depth)))),
   )
 
-private byMethod(leaves: Vector[Leaf]) -> HashMap[string, Leaf] = HashMap.from(leaves.map(l -> (l.method, l)))
+private byMethod(leaves: Vector[Leaf]) -> HashMap[string, Leaf] = HashMap.from(
+  leaves.map(l -> (l.method, l))
+)
 
 // The most specific route of `method` under `node` matching `segments` from `at`: a literal child
 // tried first, then the parameter child, then a route ending here or a `*name` route standing here.
@@ -750,7 +878,7 @@ private find(node: Node, segments: Vector[string], at: int, method: string) -> O
           Some(leaf) -> return Some(leaf)
           None -> ()
       None -> ()
-    if !segment.isEmpty
+    if not segment.isEmpty
       node.param match
         Some(child) ->
           find(child, segments, at + 1, method) match
@@ -769,7 +897,7 @@ private gather(node: Node, segments: Vector[string], at: int, into: Buffer[Leaf]
     node.literals.get(segment) match
       Some(child) -> gather(child, segments, at + 1, into)
       None -> ()
-    if !segment.isEmpty
+    if not segment.isEmpty
       node.param match
         Some(child) -> gather(child, segments, at + 1, into)
         None -> ()
@@ -779,23 +907,31 @@ private gather(node: Node, segments: Vector[string], at: int, into: Buffer[Leaf]
 // The methods of `matching` in alphabetical order, each once, `HEAD` among them wherever `GET` is.
 private allowed(matching: Vector[Leaf]) -> Vector[string]
   val methods = matching.map(l -> l.method)
-  (if methods.contains("GET") && !methods.contains("HEAD") then methods :+ "HEAD" else methods).distinct.sorted
+  (
+    if methods.contains("GET") and not methods.contains("HEAD") then methods :+ "HEAD" else methods
+  ).distinct.sorted
 
 // A node of the trie of mount prefixes, reached by the segments before it: the chain every router
 // mounted at exactly this prefix shares, where any is, and the children by literal segment and by
 // any parameter.
-private data Reach(shared: Option[Vector[Wrap]], literals: HashMap[string, Reach], param: Option[Reach])
+private data Reach(
+    shared: Option[Vector[Wrap]],
+    literals: HashMap[string, Reach],
+    param: Option[Reach],
+)
 
 // The trie of `scopes`, whose prefix segments before `depth` are those leading to it.
 private reached(scopes: Vector[Scope], depth: int) -> Reach
   val here = scopes.filter(s -> s.segs.length == depth)
   val deeper = scopes.filter(s -> s.segs.length > depth)
   val params = deeper.filter(s -> isParam(s.segs(depth)))
-  val literals = deeper.filter(s -> isLiteral(s.segs(depth))).groupBy(s -> literalText(s.segs(depth)))
+  val literals = deeper.filter(s -> isLiteral(s.segs(depth))).groupBy(
+    s -> literalText(s.segs(depth))
+  )
   Reach(
     if here.isEmpty then None else Some(shared(here.map(s -> s.chain))),
     HashMap.from(literals).mapValues(group -> reached(group, depth + 1)),
-    if params.isEmpty then None else Some(reached(params, depth + 1))
+    if params.isEmpty then None else Some(reached(params, depth + 1)),
   )
 
 // The chain under `node` of the most specific prefix `segments` from `at` reach, as `find` chooses
@@ -809,7 +945,7 @@ private reach(node: Reach, segments: Vector[string], at: int) -> Option[Vector[W
           Some(chain) -> return Some(chain)
           None -> ()
       None -> ()
-    if !segment.isEmpty
+    if not segment.isEmpty
       node.param match
         Some(child) ->
           reach(child, segments, at + 1) match
@@ -828,12 +964,15 @@ private shared(chains: Vector[Vector[Wrap]]) -> Vector[Wrap]
 // How many of the outermost middleware `a` and `b` share.
 private agreeing(a: Vector[Wrap], b: Vector[Wrap]) -> int
   var n = 0
-  while n < a.length && n < b.length && scopeOf(a(n)) == scopeOf(b(n))
+  while n < a.length and n < b.length and scopeOf(a(n)) == scopeOf(b(n))
     n += 1
   n
 
 // `inner` with the middleware of `chain` applied, the first of it outermost.
-private covered(chain: Vector[Wrap], inner: Handler) -> Handler = middlewareOf(chain).foldRight(inner, (m, h) -> m(h))
+private covered(
+    chain: Vector[Wrap],
+    inner: Handler,
+) -> Handler = middlewareOf(chain).foldRight(inner, (m, h) -> m(h))
 
 // How a table answers a request.
 data Dispatch
@@ -855,10 +994,14 @@ class RouteTable private (
     private val sites: HashMap[string, Site],
     val endpoints: Vector[Endpoint],
     private val rootFormat: ErrorFormat,
-    private val rootChain: Vector[Wrap]
+    private val rootChain: Vector[Wrap],
 ): Sendable
   // How the table answers `request`, by its host, its method and its decoded segments.
-  dispatch(request: ServerRequest) -> Dispatch = dispatch(request.host, request.method, request.segments)
+  dispatch(request: ServerRequest) -> Dispatch = dispatch(
+    request.host,
+    request.method,
+    request.segments,
+  )
 
   // How the table answers a request without a host, of `method`, whose path has the decoded
   // `segments`.
@@ -891,7 +1034,10 @@ class RouteTable private (
     val matching = gathered(site, segments)
     if matching.isEmpty
       val chain = reach(site.prefixes, segments, 0).getOrElse(rootChain)
-      return scoped(formatOf(chain), covered(chain, r -> errorResponse(r, StatusError(404))))(request)
+      return scoped(
+        formatOf(chain),
+        covered(chain, r -> errorResponse(r, StatusError(404))),
+      )(request)
     val chain = shared(matching.map(l -> l.chain))
     val error = StatusError(405).withHeader("Allow", allowed(matching).mkString(", "))
     scoped(formatOf(chain), covered(chain, r -> errorResponse(r, error)))(request)
@@ -909,11 +1055,18 @@ class RouteTable private (
   // request taking the `GET` route that answers it, so a request is streamed exactly where the route
   // `handle` gives it to was declared streaming; a request the table answers `404` or `405` is not.
   // The route is chosen among those of the request's host, as `handle` chooses it.
-  streamsBody(request: ServerRequest) -> bool = streamsBody(request.host, request.method, request.segments)
+  streamsBody(request: ServerRequest) -> bool = streamsBody(
+    request.host,
+    request.method,
+    request.segments,
+  )
 
   // Whether the route answering a request without a host, of `method`, whose path has the decoded
   // `segments` streams its body.
-  streamsBody(method: string, segments: Vector[string]) -> bool = streamsBody(None, method, segments)
+  streamsBody(
+      method: string,
+      segments: Vector[string],
+  ) -> bool = streamsBody(None, method, segments)
 
   // Whether the route answering a request for `host` of `method` whose path has the decoded
   // `segments` streams its body.
@@ -941,7 +1094,7 @@ class RouteTable private (
       listen: ListenOptions = ServerListen,
       headerTimeout: Duration = seconds(10),
       maxHeaders: int = 100,
-      metrics: Option[ServerMetrics] = None
+      metrics: Option[ServerMetrics] = None,
   ) -> Result[TcpServer, IoError] =
     http.serve(
       host,
@@ -962,7 +1115,7 @@ class RouteTable private (
       streamsBody = r -> streamsBody(r),
       headerTimeout = headerTimeout,
       maxHeaders = maxHeaders,
-      metrics = metrics
+      metrics = metrics,
     )
 
   // Serves the table at the Unix socket `path` with the engine's `serveUnix`, as `serve` does at a
@@ -981,7 +1134,7 @@ class RouteTable private (
       replacing: bool = false,
       headerTimeout: Duration = seconds(10),
       maxHeaders: int = 100,
-      metrics: Option[ServerMetrics] = None
+      metrics: Option[ServerMetrics] = None,
   ) -> Result[TcpServer, IoError] =
     http.serveUnix(
       path,
@@ -1000,7 +1153,7 @@ class RouteTable private (
       streamsBody = r -> streamsBody(r),
       headerTimeout = headerTimeout,
       maxHeaders = maxHeaders,
-      metrics = metrics
+      metrics = metrics,
     )
 
   // The site answering for `host`: the exact pattern it matches, else the `*` pattern, else the

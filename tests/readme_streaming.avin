@@ -27,18 +27,24 @@ readmeStreaming()
   val table = compiled(readmeUploads)
   assertEq(
     table.endpoints.map(e -> s"${e.method} ${e.pattern} ${e.streams}"),
-    ["PUT /files/:name true", "POST /sizes true", "GET /files false"]
+    ["PUT /files/:name true", "POST /sizes true", "GET /files false"],
   )
   val server = table.serve("127.0.0.1", 0, maxBodyBytes = 1024).ok.get
   defer server.shutdown()
   val base = s"http://127.0.0.1:${server.port()}"
   val upload = "u".repeat(200000)
-  assertEq(http.put(base + "/files/a.bin", upload, "application/octet-stream").ok.get.text, "a.bin: 200000 bytes")
-  assertEq(http.post(base + "/sizes", upload, "application/octet-stream").ok.get.text, "200000 bytes")
+  assertEq(
+    http.put(base + "/files/a.bin", upload, "application/octet-stream").ok.get.text,
+    "a.bin: 200000 bytes",
+  )
+  assertEq(
+    http.post(base + "/sizes", upload, "application/octet-stream").ok.get.text,
+    "200000 bytes",
+  )
   assertEq(http.get(base + "/files").ok.get.text, "the files")
 
 @test("the README's builder form of the upload route streams it too")
 readmeStreamingBuilder()
   val table = compiled(router().streaming("PUT", "/files/:name", readmeReceived))
   assert(table.streamsBody(ServerRequest("PUT", "/files/a.bin")))
-  assert(!table.streamsBody(ServerRequest("GET", "/files/a.bin")))
+  assert(not table.streamsBody(ServerRequest("GET", "/files/a.bin")))

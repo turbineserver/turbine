@@ -28,7 +28,9 @@ val readmeOrgs = router
   mount("/orgs/:org/members", readmeMembers)
   mount("/teams/:org/members", readmeMembers)
 
-@test("the README's typed handlers: positions by type, a raw lambda beside them, a 400 for a bad value")
+@test(
+  "the README's typed handlers: positions by type, a raw lambda beside them, a 400 for a bad value"
+)
 readmeTyped()
   val table = compiled(readmeNotes)
   assertEq(got(table, "/health"), "200 ok")
@@ -52,7 +54,9 @@ readmeRouteData()
   val table = compiled(readmeRenames)
   assertEq(got(table, "PUT", "/orgs/acme/users/3?page=2"), "200 acme 3 page 2")
 
-@test("the README's members router means the same under both prefixes, and refuses a prefix without `org`")
+@test(
+  "the README's members router means the same under both prefixes, and refuses a prefix without `org`"
+)
 readmeMountPrefixes()
   val table = compiled(readmeOrgs)
   assertEq(got(table, "/orgs/acme/members/7"), "200 member 7")
@@ -60,5 +64,5 @@ readmeMountPrefixes()
   assertEq(got(table, "/orgs/acme/members/7/org"), "200 7 of acme")
   assertEq(
     problemsOf(router().mount("/people", readmeMembers)),
-    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind",
   )

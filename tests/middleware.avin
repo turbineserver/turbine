@@ -9,7 +9,10 @@ import dev.turbineserver.turbine.{Middleware, router}
 middlewareOrder()
   val handler = say("h")
   assertEq(got(compiled(router().use(tag("a"), tag("b")).get("/", handler)), "/"), "200 a(b(h))")
-  assertEq(got(compiled(router().use(tag("a")).use(tag("b")).get("/", handler)), "/"), "200 a(b(h))")
+  assertEq(
+    got(compiled(router().use(tag("a")).use(tag("b")).get("/", handler)), "/"),
+    "200 a(b(h))",
+  )
 
 @test("middleware covers routes declared before and after the `use`")
 middlewareOrderIndependent()
@@ -32,7 +35,9 @@ middlewareNesting()
 middlewareScoped()
   val admin = router().use(tag("admin")).get("/panel", say("panel"))
   val public = router().get("/home", say("home"))
-  val table = compiled(router().get("/top", say("top")).mount("/admin", admin).mount("/public", public))
+  val table = compiled(
+    router().get("/top", say("top")).mount("/admin", admin).mount("/public", public)
+  )
   assertEq(got(table, "/admin/panel"), "200 admin(panel)")
   assertEq(got(table, "/public/home"), "200 home")
   assertEq(got(table, "/top"), "200 top")
@@ -50,11 +55,15 @@ middlewarePerMount()
 middlewareShortCircuit()
   val table = compiled(router().use(tag("outer"), deny, tag("inner")).get("/x", say("x")))
   assertEq(got(table, "/x"), "401 outer(denied)")
-  val guarded = compiled(router().get("/open", say("open")).mount("/admin", router().use(deny).get("/x", say("x"))))
+  val guarded = compiled(
+    router().get("/open", say("open")).mount("/admin", router().use(deny).get("/x", say("x")))
+  )
   assertEq(got(guarded, "/open"), "200 open")
   assertEq(got(guarded, "/admin/x"), "401 denied")
 
-@test("the root router's middleware runs around the table's 404 and 405, in the order it runs around a route")
+@test(
+  "the root router's middleware runs around the table's 404 and 405, in the order it runs around a route"
+)
 middlewareOnUnmatched()
   val table = compiled(router().use(tag("a"), tag("b")).post("/x", say("x")))
   assertEq(got(table, "POST", "/x"), "200 a(b(x))")
@@ -62,7 +71,9 @@ middlewareOnUnmatched()
   assertEq(got(table, "/y"), "404 a(b(Not Found))")
   assertEq(got(table, "/"), "404 a(b(Not Found))")
 
-@test("a mounted router's middleware runs around a 404 or 405 under its prefix, and never outside it")
+@test(
+  "a mounted router's middleware runs around a 404 or 405 under its prefix, and never outside it"
+)
 middlewareOnUnmatchedScoped()
   val admin = router().use(tag("admin")).post("/panel", say("panel"))
   val table = compiled(router().use(tag("root")).get("/home", say("home")).mount("/admin", admin))
@@ -78,7 +89,9 @@ middlewareOnUnmatchedScoped()
   assertEq(got(bare, "POST", "/home"), "405 Method Not Allowed")
   assertEq(got(bare, "/admin/nothing"), "404 admin(Not Found)")
 
-@test("on a 404 three mounts deep, the middleware of every router the path reaches runs outer to inner")
+@test(
+  "on a 404 three mounts deep, the middleware of every router the path reaches runs outer to inner"
+)
 middlewareOnUnmatchedNested()
   val leaf = router().use(tag("c")).get("/x", say("x"))
   val middle = router().use(tag("b1"), tag("b2")).mount("/l", leaf).get("/y", say("y"))
@@ -107,7 +120,9 @@ middlewareOnUnmatchedSharedPrefix()
   assertEq(got(joint, "PUT", "/s/solo"), "405 r(p(one(Method Not Allowed)))")
   assertEq(got(joint, "/s/nothing"), "404 r(p(Not Found))")
 
-@test("chains are shared by the router that added a middleware, not by the function: one function used twice is two")
+@test(
+  "chains are shared by the router that added a middleware, not by the function: one function used twice is two"
+)
 middlewareOnUnmatchedByScope()
   val same = tag("same")
   val one = router().use(same).get("/x", say("x1"))
@@ -116,9 +131,14 @@ middlewareOnUnmatchedByScope()
   assertEq(got(table, "PUT", "/s/x"), "405 Method Not Allowed")
   assertEq(got(table, "/s/nothing"), "404 Not Found")
   val single = router().use(same).get("/x", say("x1")).post("/x", say("x2"))
-  assertEq(got(compiled(router().mount("/s", single)), "PUT", "/s/x"), "405 same(Method Not Allowed)")
+  assertEq(
+    got(compiled(router().mount("/s", single)), "PUT", "/s/x"),
+    "405 same(Method Not Allowed)",
+  )
 
-@test("a router mounted under two parents runs on a 404 as each parent's subtree, never past what they share")
+@test(
+  "a router mounted under two parents runs on a 404 as each parent's subtree, never past what they share"
+)
 middlewareOnUnmatchedPerMount()
   val shared = router().use(tag("s")).get("/x", say("x"))
   val a = router().use(tag("a")).mount("/", shared)
@@ -129,7 +149,9 @@ middlewareOnUnmatchedPerMount()
   assertEq(got(table, "POST", "/a/x"), "405 a(s(Method Not Allowed))")
   assertEq(got(table, "POST", "/b/x"), "405 b(s(Method Not Allowed))")
 
-@test("a parameterised mount prefix is reached as a route's pattern is, a literal prefix beating it")
+@test(
+  "a parameterised mount prefix is reached as a route's pattern is, a literal prefix beating it"
+)
 middlewareOnUnmatchedParamPrefix()
   val user = router().use(tag("user")).get("/posts", say("posts"))
   val me = router().use(tag("me")).get("/", say("me"))
@@ -148,14 +170,19 @@ middlewareOnUnmatchedParamPrefix()
 
 @test("a middleware answering every OPTIONS without its handler answers an unmatched OPTIONS")
 middlewareOnUnmatchedShortCircuit()
-  val preflight: Middleware = h -> r -> if r.method == "OPTIONS" then Response.text(204, "preflight") else h(r)
+  val preflight: Middleware = h -> r -> if r.method == "OPTIONS" then Response.text(
+    204, "preflight"
+  ) else h(r)
   val table = compiled(router().use(preflight).mount("/items", router().put("/:id", say("put"))))
   assertEq(got(table, "OPTIONS", "/items/7"), "204 preflight")
   assertEq(got(table, "OPTIONS", "/nothing"), "204 preflight")
   assertEq(got(table, "GET", "/items/7"), "405 Method Not Allowed")
   assertEq(got(table, "PUT", "/items/7"), "200 put id=7")
   val scoped = compiled(
-    router().get("/home", say("home")).mount("/items", router().use(preflight).put("/:id", say("put")))
+    router().get("/home", say("home")).mount(
+      "/items",
+      router().use(preflight).put("/:id", say("put")),
+    )
   )
   assertEq(got(scoped, "OPTIONS", "/items/7"), "204 preflight")
   assertEq(got(scoped, "OPTIONS", "/items"), "204 preflight")
@@ -165,35 +192,45 @@ middlewareOnUnmatchedShortCircuit()
 @test("a middleware adding a header adds it to the 404 and the 405, and the 405 keeps its `Allow`")
 middlewareOnUnmatchedHeaders()
   val cors: Middleware = h -> r -> h(r).withHeader("Access-Control-Allow-Origin", "*")
-  val table = compiled(router().get("/open", say("open")).mount("/items", router().use(cors).put("/:id", say("put"))))
+  val table = compiled(
+    router().get("/open", say("open")).mount("/items", router().use(cors).put("/:id", say("put")))
+  )
   val refused = table.handle(ServerRequest("GET", "/items/7"))
   assertEq(
     s"${refused.status} ${refused.header("Allow")} ${refused.header("Access-Control-Allow-Origin")}",
-    "405 Some(PUT) Some(*)"
+    "405 Some(PUT) Some(*)",
   )
   val missing = table.handle(ServerRequest("GET", "/items/7/nothing"))
   assertEq(
     s"${missing.status} ${missing.header("Allow")} ${missing.header("Access-Control-Allow-Origin")}",
-    "404 None Some(*)"
+    "404 None Some(*)",
   )
   val outside = table.handle(ServerRequest("GET", "/nothing"))
   assertEq(s"${outside.status} ${outside.header("Access-Control-Allow-Origin")}", "404 None")
   val bare = table.handle(ServerRequest("POST", "/open"))
   assertEq(
     s"${bare.status} ${bare.header("Allow")} ${bare.header("Access-Control-Allow-Origin")}",
-    "405 Some(GET, HEAD) None"
+    "405 Some(GET, HEAD) None",
   )
 
-@test("with middleware, `HEAD` still falls back to `GET` and a 405's `Allow` names every matching route's method")
+@test(
+  "with middleware, `HEAD` still falls back to `GET` and a 405's `Allow` names every matching route's method"
+)
 middlewareOnUnmatchedHeadAndAllow()
   val one = router().use(tag("one")).get("/x", say("x"))
   val two = router().use(tag("two")).delete("/x", say("gone")).post("/y", say("y"))
   val table = compiled(router().use(tag("r")).mount("/", one).mount("/", two))
   assertEq(got(table, "HEAD", "/x"), "200 r(one(x))")
   val head = table.handle(ServerRequest("HEAD", "/y"))
-  assertEq(s"${head.status} ${head.header("Allow")} ${head.text}", "405 Some(POST) r(two(Method Not Allowed))")
+  assertEq(
+    s"${head.status} ${head.header("Allow")} ${head.text}",
+    "405 Some(POST) r(two(Method Not Allowed))",
+  )
   val put = table.handle(ServerRequest("PUT", "/x"))
-  assertEq(s"${put.status} ${put.header("Allow")} ${put.text}", "405 Some(DELETE, GET, HEAD) r(Method Not Allowed)")
+  assertEq(
+    s"${put.status} ${put.header("Allow")} ${put.text}",
+    "405 Some(DELETE, GET, HEAD) r(Method Not Allowed)",
+  )
 
 @test("a middleware sees the request with its parameters bound")
 middlewareSeesParams()
@@ -204,6 +241,12 @@ middlewareSeesParams()
 @test("an endpoint records its middleware chain, outermost first")
 endpointChain()
   val inner = router().use(tag("c")).get("/x", say("x"))
-  val endpoints = router().use(tag("a"), tag("b")).mount("/i", inner).get("/y", say("y")).endpoints()
-  assertEq(endpoints.map(e -> s"${e.method} ${e.pattern} ${e.middleware.length}"), Vector("GET /i/x 3", "GET /y 2"))
+  val endpoints = router().use(
+    tag("a"),
+    tag("b"),
+  ).mount("/i", inner).get("/y", say("y")).endpoints()
+  assertEq(
+    endpoints.map(e -> s"${e.method} ${e.pattern} ${e.middleware.length}"),
+    Vector("GET /i/x 3", "GET /y 2"),
+  )
   assertEq(endpoints(0).wrapped(ServerRequest("GET", "/i/x")).text, "a(b(c(x)))")

@@ -59,13 +59,15 @@ blockRawBesideTyped()
   assertEq(got(table, "/request"), "201 /request")
   assertEq(got(table, "/say/3"), "200 say id=3")
 
-@test("a block's typed handler that does not fit its pattern is the builder's error, decode failures its 400")
+@test(
+  "a block's typed handler that does not fit its pattern is the builder's error, decode failures its 400"
+)
 blockMismatch()
   val bad = router
     get("/users/:id", () -> "x")
   assertEq(
     problemsOf(bad),
-    "the route GET `/users/:id` does not fit its handler: its handler does not read the parameter `id`"
+    "the route GET `/users/:id` does not fit its handler: its handler does not read the parameter `id`",
   )
   val good = router
     get("/users/:id", (id: long) -> s"user $id")
@@ -89,7 +91,9 @@ private users() -> Router = router
   get("/:id", (id: string) -> s"user $id")
   get("/:id/org", (u: OrgUser) -> s"${u.org} ${u.id}")
 
-@test("under a parameterised prefix, a child's handler reads its own first parameter at position one")
+@test(
+  "under a parameterised prefix, a child's handler reads its own first parameter at position one"
+)
 mountedOwnPosition()
   val table = compiled(router().mount("/orgs/:org/users", users()))
   assertEq(got(table, "/orgs/acme/users/7"), "200 user 7")
@@ -98,12 +102,17 @@ mountedOwnPosition()
 mountedByName()
   val table = compiled(router().mount("/orgs/:org/users", users()))
   assertEq(got(table, "/orgs/acme/users/7/org"), "200 acme 7")
-  assertEq(got(table, "/orgs/acme/users/x/org"), "400 the route parameter `id` is `x`, which is not a long")
+  assertEq(
+    got(table, "/orgs/acme/users/x/org"),
+    "400 the route parameter `id` is `x`, which is not a long",
+  )
 
 @test("one router mounted under two prefixes behaves the same under each")
 typedMountedTwice()
   val child = users()
-  val table = compiled(router().mount("/orgs/:org/users", child).mount("/teams/:org/members", child))
+  val table = compiled(
+    router().mount("/orgs/:org/users", child).mount("/teams/:org/members", child)
+  )
   assertEq(got(table, "/orgs/acme/users/7"), "200 user 7")
   assertEq(got(table, "/teams/acme/members/7"), "200 user 7")
   assertEq(got(table, "/orgs/a/users/7/org"), "200 a 7")
@@ -116,14 +125,16 @@ mountedNoExtraPosition()
   val child = router().get("/:id", (org: string, id: string) -> s"$org $id")
   assertEq(
     problemsOf(router().mount("/orgs/:org", child)),
-    "the route GET `/orgs/:org/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path"
+    "the route GET `/orgs/:org/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path",
   )
 
-@test("a child reading a prefix parameter by name is refused where it is mounted under a prefix without it")
+@test(
+  "a child reading a prefix parameter by name is refused where it is mounted under a prefix without it"
+)
 mountedWithoutName()
   assertEq(
     problemsOf(router().mount("/people", users())),
-    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind"
+    "the route GET `/people/:id/org` does not fit its handler: its handler reads the parameter `org`, which the route does not bind",
   )
 
 @test("a scope with a parameterised prefix counts positions as a mount does")
@@ -136,7 +147,9 @@ scopedPositions()
   assertEq(got(table, "/orgs/acme/users/4"), "200 user 4")
   assertEq(got(table, "/orgs/acme/users/4/org"), "200 acme 4")
 
-@test("a block's typed lambda taking only the request answers any reply, and a Response still takes the raw form")
+@test(
+  "a block's typed lambda taking only the request answers any reply, and a Response still takes the raw form"
+)
 blockRequestOnly()
   val api = router
     get("/text", (r: ServerRequest) -> s"text ${r.path}")

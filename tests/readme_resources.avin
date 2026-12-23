@@ -12,7 +12,9 @@ import dev.turbineserver.turbine.{get, lifecycle, resource, Resource, router, Ro
 class ShopPool(val url: string): Sendable
   private val closed = Atomic(false)
 
-  query(sql: string) -> string = if closed.load() then fail("the pool is closed") else s"the rows of $sql"
+  query(sql: string) -> string = if closed.load() then fail(
+    "the pool is closed"
+  ) else s"the rows of $sql"
 
   close() = closed.store(true)
 
@@ -52,7 +54,7 @@ readmeResourcesRun()
   val table = shopRoutes(db, catalogue).compile().ok.get
   val port = Atomic(0)
   val client = spawn(() ->
-    while !life.isReady() do sleep(millis(5))
+    while not life.isReady() do sleep(millis(5))
     val base = s"http://127.0.0.1:${port.load()}"
     val answers = s"${http.get(base + "/items").ok.get.text} / ${http.get(base + "/catalogue").ok.get.text}"
     life.requestStop()
@@ -68,4 +70,4 @@ readmeResourcesRun()
   assertEq(client.join(), "the rows of items / the rows of catalogue")
   assert(ended.ok.get.drained)
   assert(held.load().get.isClosed())
-  assert(!db.isOpen() && !catalogue.isOpen())
+  assert(not db.isOpen() and not catalogue.isOpen())

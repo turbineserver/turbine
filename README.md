@@ -595,7 +595,7 @@ main()
   val life = lifecycle([pool, mailer], grace = seconds(5), deadline = seconds(30))
   val table = routes(pool, life).compile().ok.get
   life.serve(table, "0.0.0.0", 8080) match
-    Ok(ended) -> if !ended.drained then eprintln("requests were still running at the deadline")
+    Ok(ended) -> if not ended.drained then eprintln("requests were still running at the deadline")
     Err(e) -> eprintln(e.message)
 ```
 

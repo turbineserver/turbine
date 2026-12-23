@@ -5,12 +5,14 @@ module tests
 // the error `compile` reports for a name that is no parameter of the route, and routes that describe
 // nothing, which say nothing.
 import dev.turbineserver.turbine.{
-  About, Bound, Describe, Endpoint, get, InPath, InQuery, InRest, MalformedPattern, NoLeadingSlash, Parameter, PathRest,
-  Query, RouteData, Router, router, UnknownDescribedParameter
+  About, Bound, Describe, Endpoint, get, InPath, InQuery, InRest, MalformedPattern, NoLeadingSlash,
+  Parameter, PathRest, Query, RouteData, Router, router, UnknownDescribedParameter
 }
 
 // Each parameter of `e` as `name=text`, in the order `Endpoint.parameters` lists them.
-private textsOf(e: Endpoint) -> Vector[string] = e.parameters.map(p -> s"${p.name}=${p.description}")
+private textsOf(e: Endpoint) -> Vector[string] = e.parameters.map(
+  p -> s"${p.name}=${p.description}"
+)
 
 // The one route of `r`.
 private onlyRoute(r: Router) -> Endpoint
@@ -20,17 +22,26 @@ private onlyRoute(r: Router) -> Endpoint
 data PagedQuery(
     @Describe("The page to show") page: int = 1,
     size: int = 20,
-    @Describe("The field to sort by") sort: Option[string]
+    @Describe("The field to sort by") sort: Option[string],
 ) derives Query
 
 @test("`@Describe` on a query type's field describes its query parameter")
 describeQueryField()
   val e = onlyRoute(router().get("/people", (p: PagedQuery) -> s"page ${p.page}"))
   assertEq(textsOf(e), Vector("page=The page to show", "size=", "sort=The field to sort by"))
-  assertEq(e.parameters(0), Parameter("page", InQuery, e.parameters(0).types, false, "The page to show"))
-  assertEq(e.signature.get.parameters.map(p -> p.description), Vector("The page to show", "", "The field to sort by"))
+  assertEq(
+    e.parameters(0),
+    Parameter("page", InQuery, e.parameters(0).types, false, "The page to show"),
+  )
+  assertEq(
+    e.signature.get.parameters.map(p -> p.description),
+    Vector("The page to show", "", "The field to sort by"),
+  )
 
-data DescribedPathData(@Bound @ Describe("The member's number") id: long, @Bound org: string) derives RouteData
+data DescribedPathData(
+    @Bound @ Describe("The member's number") id: long,
+    @Bound org: string,
+) derives RouteData
 
 @test("`@Describe` on a bound route data field describes its path parameter")
 describeBoundField()
@@ -43,14 +54,20 @@ data DescribedRestData(@Bound @ Describe("The file's path") rest: PathRest) deri
 @test("`@Describe` on a bound route data field describes a `*` parameter")
 describeRestField()
   val e = onlyRoute(router().get("/files/*rest", (d: DescribedRestData) -> "x"))
-  assertEq(e.parameters, Vector(Parameter("rest", InRest, e.parameters(0).types, true, "The file's path")))
+  assertEq(
+    e.parameters,
+    Vector(Parameter("rest", InRest, e.parameters(0).types, true, "The file's path")),
+  )
 
 data DescribedNested(@Bound @ Describe("The org") org: string, paging: PagedQuery) derives RouteData
 
 @test("a query type inside route data keeps its fields' descriptions")
 describeNestedQuery()
   val e = onlyRoute(router().get("/orgs/:org", (d: DescribedNested) -> "x"))
-  assertEq(textsOf(e), Vector("org=The org", "page=The page to show", "size=", "sort=The field to sort by"))
+  assertEq(
+    textsOf(e),
+    Vector("org=The org", "page=The page to show", "size=", "sort=The field to sort by"),
+  )
 
 @test("`About.parameters` describes path, rest and query parameters by name")
 describeByAbout()
@@ -58,22 +75,34 @@ describeByAbout()
     router().get(
       "/:id/*rest",
       (id: long, rest: PathRest, p: PagedQuery) -> "x",
-      about = About("Both", parameters = {"id": "The number", "rest": "What follows", "size": "Per page"})
+      about = About(
+        "Both",
+        parameters = {"id": "The number", "rest": "What follows", "size": "Per page"},
+      ),
     )
   )
   assertEq(
     textsOf(e),
-    Vector("id=The number", "rest=What follows", "page=The page to show", "size=Per page", "sort=The field to sort by")
+    Vector(
+      "id=The number", "rest=What follows", "page=The page to show", "size=Per page",
+      "sort=The field to sort by"
+    ),
   )
 
 @test("`About.parameters` describes the parameters of a raw handler's pattern")
 describeRawByAbout()
-  val e = onlyRoute(router().get("/users/:id", say("u"), about = About(parameters = {"id": "The user"})))
+  val e = onlyRoute(
+    router().get("/users/:id", say("u"), about = About(parameters = {"id": "The user"}))
+  )
   assertEq(e.parameters, Vector(Parameter("id", InPath, Vector(), true, "The user")))
 
 @test("`About.parameters` may describe a parameter a mount prefix binds")
 describeMountedByAbout()
-  val inner = router().get("/:id", (id: long) -> "x", about = About(parameters = {"org": "The org", "id": "The id"}))
+  val inner = router().get(
+    "/:id",
+    (id: long) -> "x",
+    about = About(parameters = {"org": "The org", "id": "The id"}),
+  )
   val r = router().mount("/orgs/:org", inner)
   assertEq(textsOf(onlyRoute(r)), Vector("org=The org", "id=The id"))
   assertEq(got(compiled(r), "/orgs/acme/7"), "200 x")
@@ -110,12 +139,15 @@ mergeAboutWins()
     router().get(
       "/:id",
       (d: DescribedIdField, p: LimitDescribed) -> "x",
-      about = About(parameters = {"id": "From the route", "limit": ""})
+      about = About(parameters = {"id": "From the route", "limit": ""}),
     )
   )
   assertEq(textsOf(e), Vector("id=From the route", "limit="))
   // A signature says what the types say; the route's text is the endpoint's.
-  assertEq(e.signature.get.parameters.map(p -> p.description), Vector("From the field", "At most this many"))
+  assertEq(
+    e.signature.get.parameters.map(p -> p.description),
+    Vector("From the field", "At most this many"),
+  )
 
 data ShadowQuery(@Describe("In the query") id: string = "") derives Query
 
@@ -124,29 +156,41 @@ describeSameNameBothPlaces()
   val plain = onlyRoute(router().get("/:id", (id: long, q: ShadowQuery) -> "x"))
   assertEq(textsOf(plain), Vector("id=", "id=In the query"))
   val named = onlyRoute(
-    router().get("/:id", (id: long, q: ShadowQuery) -> "x", about = About(parameters = {"id": "One"}))
+    router().get(
+      "/:id",
+      (id: long, q: ShadowQuery) -> "x",
+      about = About(parameters = {"id": "One"}),
+    )
   )
   assertEq(textsOf(named), Vector("id=One", "id=One"))
 
 @test("a name in `About.parameters` that is no parameter of the route does not compile")
 describeUnknownName()
-  val r = router().get("/users/:id", (id: long) -> "x", about = About("A user", parameters = {"ident": "The user"}))
+  val r = router().get(
+    "/users/:id",
+    (id: long) -> "x",
+    about = About("A user", parameters = {"ident": "The user"}),
+  )
   assertEq(problems(r), Vector(UnknownDescribedParameter("GET", "/users/:id", "ident")))
   assertEq(
     problems(r).map(p -> p.message),
-    Vector("the route GET `/users/:id` describes the parameter `ident`, which it does not have")
+    Vector("the route GET `/users/:id` describes the parameter `ident`, which it does not have"),
   )
 
 @test("every unknown name is reported, in the order of the names, with the route's full pattern")
 describeUnknownNames()
-  val inner = router().get("/:id", (id: long) -> "x", about = About(parameters = {"zed": "z", "id": "i", "alpha": "a"}))
+  val inner = router().get(
+    "/:id",
+    (id: long) -> "x",
+    about = About(parameters = {"zed": "z", "id": "i", "alpha": "a"}),
+  )
   val r = router().mount("/orgs/:org", inner)
   assertEq(
     problems(r),
     Vector(
       UnknownDescribedParameter("GET", "/orgs/:org/:id", "alpha"),
-      UnknownDescribedParameter("GET", "/orgs/:org/:id", "zed")
-    )
+      UnknownDescribedParameter("GET", "/orgs/:org/:id", "zed"),
+    ),
   )
 
 @test("a raw handler reads no query, so a query name in its `About.parameters` does not compile")
@@ -168,10 +212,16 @@ describeBlockForm()
     get("/:id", (id: long) -> "x", about = About(parameters = {"di": "The id"}))
   assertEq(problems(bad), Vector(UnknownDescribedParameter("GET", "/:id", "di")))
 
-@test("routes that describe no parameter list each with an empty text, and compile and serve as before")
+@test(
+  "routes that describe no parameter list each with an empty text, and compile and serve as before"
+)
 describeNothing()
   val r = router()
-    .get("/a/:id", (id: long, p: LimitPlain) -> s"a $id ${p.limit}", about = About("A", tags = ["t"]))
+    .get(
+      "/a/:id",
+      (id: long, p: LimitPlain) -> s"a $id ${p.limit}",
+      about = About("A", tags = ["t"]),
+    )
     .get("/b/*rest", say("b"), about = "B")
     .get("/c", (p: LimitPlain) -> "c")
   assertEq(r.endpoints().flatMap(e -> e.parameters).map(p -> p.description), Vector("", "", "", ""))
@@ -187,7 +237,7 @@ describedServes()
     router().get(
       "/orgs/:org/:id",
       (d: DescribedPathData) -> s"${d.org} ${d.id}",
-      about = About(parameters = {"org": "O"})
+      about = About(parameters = {"org": "O"}),
     ).get("/people", (p: PagedQuery) -> s"page ${p.page} ${p.sort.getOrElse("-")}")
   )
   assertEq(got(table, "/orgs/acme/7"), "200 acme 7")

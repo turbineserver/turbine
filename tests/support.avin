@@ -6,14 +6,22 @@ import avin.net.http.{Handler, Response, ServerRequest}
 import dev.turbineserver.turbine.{Middleware, Router, RouteTable}
 
 // A handler answering 200 with `name` followed by each parameter its route bound, `name a=1 b=2`.
-say(name: string) -> Handler = r -> Response.text(200, (Vector(name) ++ r.params.map((k, v) -> s"$k=$v")).mkString(" "))
+say(name: string) -> Handler = r -> Response.text(
+  200,
+  (Vector(name) ++ r.params.map((k, v) -> s"$k=$v")).mkString(" "),
+)
 
 // A middleware wrapping the body its handler answers, trimmed, in `name(…)`, keeping the status and
 // the headers.
 tag(name: string) -> Middleware = h -> r -> wrapped(name, h(r))
 
 wrapped(name: string, inner: Response) -> Response =
-  Response(inner.status, inner.reason, inner.headers, Response.text(inner.status, s"$name(${inner.text.trim})").body)
+  Response(
+    inner.status,
+    inner.reason,
+    inner.headers,
+    Response.text(inner.status, s"$name(${inner.text.trim})").body,
+  )
 
 // A middleware answering 401 without calling its handler.
 val deny: Middleware = _ -> _ -> Response.text(401, "denied")
@@ -34,7 +42,9 @@ got(table: RouteTable, target: string) -> string = got(table, "GET", target)
 // The status and body `table` answers a request of `method` for `target` carrying `body` of
 // `contentType`.
 sent(table: RouteTable, method: string, target: string, contentType: string, body: string) -> string
-  val response = table.handle(ServerRequest(method, target, [("Content-Type", contentType)], body.utf8))
+  val response = table.handle(
+    ServerRequest(method, target, [("Content-Type", contentType)], body.utf8)
+  )
   s"${response.status} ${response.text.trim}"
 
 // The messages of the problems `r` does not compile for, joined by `; `, or `compiles`.

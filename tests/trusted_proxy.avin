@@ -20,7 +20,9 @@ import dev.turbineserver.turbine.{
 
 // What a handler saw: remote, scheme, host, the peer, and which forwarding headers it still has.
 proxySeen(r: ServerRequest) -> string
-  val kept = r.headers.filter(h -> h.0.startsWith("X-Forwarded-") || h.0 == "Forwarded").map(h -> h.0)
+  val kept = r.headers.filter(
+    h -> h.0.startsWith("X-Forwarded-") or h.0 == "Forwarded"
+  ).map(h -> h.0)
   val peer = r.forwarding.map(f -> f.peer).getOrElse("-")
   s"remote=${r.remote.getOrElse("-")} scheme=${r.scheme.getOrElse("-")} host=${r.host.getOrElse("-")} peer=$peer kept=$kept"
 
@@ -33,7 +35,10 @@ via(p: TrustedProxies, peer: Option[string], headers: Vector[(string, string)]) 
 val proxyTrust = TrustedProxies(["10.0.0.0/8", "192.168.1.1", "fd00::/8", "::1"])
 
 // As `via` behind `proxyTrust`, from `peer`.
-from(peer: string, headers: Vector[(string, string)]) -> string = via(proxyTrust, Some(peer), headers)
+from(
+    peer: string,
+    headers: Vector[(string, string)],
+) -> string = via(proxyTrust, Some(peer), headers)
 
 xff(v: string) -> Vector[(string, string)] = [("X-Forwarded-For", v)]
 
@@ -42,14 +47,18 @@ proxyOneHop()
   assertEq(from("10.0.0.5", []), "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[]")
   assertEq(
     from("10.0.0.5", xff("203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
 
 @test("an untrusted peer's forwarding headers are not believed and are removed")
 proxyUntrusted()
   val none = "remote=198.51.100.7 scheme=- host=- peer=- kept=[]"
   assertEq(from("198.51.100.7", xff("203.0.113.9")), none)
-  val all = [("X-Forwarded-For", "1.1.1.1"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", "evil.example")]
+  val all = [
+    ("X-Forwarded-For", "1.1.1.1"),
+    ("X-Forwarded-Proto", "https"),
+    ("X-Forwarded-Host", "evil.example"),
+  ]
   assertEq(from("198.51.100.7", all), none)
   assertEq(from("198.51.100.7", [("Forwarded", "for=1.1.1.1;proto=https;host=evil.example")]), none)
 
@@ -58,7 +67,7 @@ proxyBlockEdges()
   assertEq(from("11.0.0.1", xff("1.1.1.1")), "remote=11.0.0.1 scheme=- host=- peer=- kept=[]")
   assertEq(
     from("192.168.1.1", xff("1.1.1.1")),
-    "remote=1.1.1.1 scheme=- host=- peer=192.168.1.1 kept=[X-Forwarded-For]"
+    "remote=1.1.1.1 scheme=- host=- peer=192.168.1.1 kept=[X-Forwarded-For]",
   )
   assertEq(from("192.168.1.2", xff("1.1.1.1")), "remote=192.168.1.2 scheme=- host=- peer=- kept=[]")
 
@@ -76,14 +85,17 @@ proxySpoofed()
   assertEq(from("10.0.0.5", xff("6.6.6.6, 203.0.113.9, 10.0.0.4, 192.168.1.1")), client)
   assertEq(
     from("10.0.0.5", xff("10.0.0.1, 10.0.0.2")),
-    "remote=10.0.0.1 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=10.0.0.1 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(from("10.0.0.5", xff("10.0.0.1, 203.0.113.9")), client)
 
 @test("header lines are one list in order, and empty entries are skipped")
 proxyLinesAndEmpties()
   val client = "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
-  assertEq(from("10.0.0.5", [("X-Forwarded-For", "6.6.6.6"), ("x-forwarded-for", "203.0.113.9, 10.0.0.4")]), client)
+  assertEq(
+    from("10.0.0.5", [("X-Forwarded-For", "6.6.6.6"), ("x-forwarded-for", "203.0.113.9, 10.0.0.4")]),
+    client,
+  )
   assertEq(from("10.0.0.5", xff("203.0.113.9,, ,10.0.0.4,")), client)
   val peer = "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
   assertEq(from("10.0.0.5", xff("")), peer)
@@ -93,7 +105,7 @@ proxyLinesAndEmpties()
 proxyPorts()
   assertEq(
     from("10.0.0.5", xff("203.0.113.9:4711")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   val v6 = "remote=2001:db8::1 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
   assertEq(from("10.0.0.5", xff("[2001:db8::1]:4711")), v6)
@@ -118,43 +130,52 @@ proxyIpv6Forms()
   assertEq(clientOf("64:ff9b::203.0.113.9"), "64:ff9b::cb00:7109")
   assertEq(
     from("10.0.0.5", xff("2001:DB8::1")),
-    "remote=2001:db8::1 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=2001:db8::1 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
 
 @test("IPv6 peers trusted by block, and IPv4-mapped peers and hops read as IPv4")
 proxyIpv6Peers()
   assertEq(
     from("fd00::1", xff("2001:db8::7")),
-    "remote=2001:db8::7 scheme=- host=- peer=fd00::1 kept=[X-Forwarded-For]"
+    "remote=2001:db8::7 scheme=- host=- peer=fd00::1 kept=[X-Forwarded-For]",
   )
-  assertEq(from("::1", xff("203.0.113.9")), "remote=203.0.113.9 scheme=- host=- peer=::1 kept=[X-Forwarded-For]")
+  assertEq(
+    from("::1", xff("203.0.113.9")),
+    "remote=203.0.113.9 scheme=- host=- peer=::1 kept=[X-Forwarded-For]",
+  )
   assertEq(
     from("::ffff:10.0.0.5", xff("203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
-  assertEq(from("::ffff:198.51.100.7", xff("203.0.113.9")), "remote=::ffff:198.51.100.7 scheme=- host=- peer=- kept=[]")
+  assertEq(
+    from("::ffff:198.51.100.7", xff("203.0.113.9")),
+    "remote=::ffff:198.51.100.7 scheme=- host=- peer=- kept=[]",
+  )
   assertEq(from("fe80::1", xff("203.0.113.9")), "remote=fe80::1 scheme=- host=- peer=- kept=[]")
   assertEq(
     from("10.0.0.5", xff("203.0.113.9, ::ffff:10.0.0.4")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
 
 @test("a malformed entry among those walked makes the headers worthless: the peer is the client")
 proxyMalformedEntries()
   val bad = [
-    "unknown", "203.0.113.9, unknown", "203.0.113.9, 10.0.0.4, _hidden", "999.1.1.1", "1.2.3", "1.2.3.4.5", "01.2.3.4",
-    "1.2.3.4:", "1.2.3.4:99999", "1.2.3.4:http", "[2001:db8::1", "[2001:db8::1]x", "2001:db8::1::2", ":::",
-    "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7::8", "12345::1", "g::1", "fe80::1%eth0",
-    "1.2.3.4, 5.6.7.8; evil", "\"1.2.3.4\""
+    "unknown", "203.0.113.9, unknown", "203.0.113.9, 10.0.0.4, _hidden", "999.1.1.1", "1.2.3",
+    "1.2.3.4.5", "01.2.3.4", "1.2.3.4:", "1.2.3.4:99999", "1.2.3.4:http", "[2001:db8::1",
+    "[2001:db8::1]x", "2001:db8::1::2", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9",
+    "1:2:3:4:5:6:7::8", "12345::1", "g::1", "fe80::1%eth0", "1.2.3.4, 5.6.7.8; evil", "\"1.2.3.4\""
   ]
   for v in bad
-    assertEq(from("10.0.0.5", xff(v)), "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]")
+    assertEq(
+      from("10.0.0.5", xff(v)),
+      "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
+    )
 
 @test("a malformed entry beyond the first untrusted address is never read")
 proxyMalformedBeyond()
   assertEq(
     from("10.0.0.5", xff("garbage, 203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
 
 @test("scheme and host come from the outermost trusted proxy's place, validated and lower-cased")
@@ -162,23 +183,23 @@ proxySchemeAndHost()
   val full = [
     ("X-Forwarded-For", "203.0.113.9"),
     ("X-Forwarded-Proto", "HTTPS"),
-    ("X-Forwarded-Host", "Shop.Example:8443")
+    ("X-Forwarded-Host", "Shop.Example:8443"),
   ]
   assertEq(
     from("10.0.0.5", full),
-    "remote=203.0.113.9 scheme=https host=shop.example:8443 peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]"
+    "remote=203.0.113.9 scheme=https host=shop.example:8443 peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]",
   )
   assertEq(
     from("10.0.0.5", [("X-Forwarded-Proto", "https"), ("Host", "inner.example")]),
-    "remote=10.0.0.5 scheme=https host=inner.example peer=10.0.0.5 kept=[X-Forwarded-Proto]"
+    "remote=10.0.0.5 scheme=https host=inner.example peer=10.0.0.5 kept=[X-Forwarded-Proto]",
   )
   assertEq(
     from("10.0.0.5", [("Host", "inner.example")]),
-    "remote=10.0.0.5 scheme=- host=inner.example peer=10.0.0.5 kept=[]"
+    "remote=10.0.0.5 scheme=- host=inner.example peer=10.0.0.5 kept=[]",
   )
   assertEq(
     from("198.51.100.7", [("X-Forwarded-Host", "evil.example"), ("Host", "inner.example")]),
-    "remote=198.51.100.7 scheme=- host=inner.example peer=- kept=[]"
+    "remote=198.51.100.7 scheme=- host=inner.example peer=- kept=[]",
   )
   val all = "kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]"
   assertEq(
@@ -187,10 +208,10 @@ proxySchemeAndHost()
       [
         ("X-Forwarded-For", "203.0.113.9, 10.0.0.4"),
         ("X-Forwarded-Proto", "https, http"),
-        ("X-Forwarded-Host", "a.example, b.example")
-      ]
+        ("X-Forwarded-Host", "a.example, b.example"),
+      ],
     ),
-    s"remote=203.0.113.9 scheme=https host=a.example peer=10.0.0.5 $all"
+    s"remote=203.0.113.9 scheme=https host=a.example peer=10.0.0.5 $all",
   )
   assertEq(
     from(
@@ -198,36 +219,60 @@ proxySchemeAndHost()
       [
         ("X-Forwarded-For", "6.6.6.6, 203.0.113.9"),
         ("X-Forwarded-Proto", "http, https"),
-        ("X-Forwarded-Host", "evil.example, real.example")
-      ]
+        ("X-Forwarded-Host", "evil.example, real.example"),
+      ],
     ),
-    s"remote=203.0.113.9 scheme=https host=real.example peer=10.0.0.5 $all"
+    s"remote=203.0.113.9 scheme=https host=real.example peer=10.0.0.5 $all",
   )
   assertEq(
     from(
       "10.0.0.5",
-      [("X-Forwarded-For", "203.0.113.9"), ("X-Forwarded-Proto", "ftp"), ("X-Forwarded-Host", "ok.example")]
+      [
+        ("X-Forwarded-For", "203.0.113.9"),
+        ("X-Forwarded-Proto", "ftp"),
+        ("X-Forwarded-Host", "ok.example"),
+      ],
     ),
-    s"remote=203.0.113.9 scheme=- host=ok.example peer=10.0.0.5 $all"
+    s"remote=203.0.113.9 scheme=- host=ok.example peer=10.0.0.5 $all",
   )
   assertEq(
-    from("10.0.0.5", [("X-Forwarded-For", "203.0.113.9"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", "a b")]),
-    s"remote=203.0.113.9 scheme=https host=- peer=10.0.0.5 $all"
+    from(
+      "10.0.0.5",
+      [
+        ("X-Forwarded-For", "203.0.113.9"),
+        ("X-Forwarded-Proto", "https"),
+        ("X-Forwarded-Host", "a b"),
+      ],
+    ),
+    s"remote=203.0.113.9 scheme=https host=- peer=10.0.0.5 $all",
   )
 
-@test("a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes")
+@test(
+  "a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes"
+)
 proxyHostForms()
   val hostOnly = "peer=10.0.0.5 kept=[X-Forwarded-Host]"
   assertEq(
     from("10.0.0.5", [("X-Forwarded-Host", "[2001:db8::1]:8080")]),
-    s"remote=10.0.0.5 scheme=- host=[2001:db8::1]:8080 $hostOnly"
+    s"remote=10.0.0.5 scheme=- host=[2001:db8::1]:8080 $hostOnly",
   )
   assertEq(
     from("10.0.0.5", [("X-Forwarded-Host", "[2001:db8::1]")]),
-    s"remote=10.0.0.5 scheme=- host=[2001:db8::1] $hostOnly"
+    s"remote=10.0.0.5 scheme=- host=[2001:db8::1] $hostOnly",
   )
-  for h in ["[nope]", "evil.example/path", "user@evil.example", "host:", "host:70000", ":80", "[::1]x"]
-    assertEq(from("10.0.0.5", [("X-Forwarded-Host", h)]), s"remote=10.0.0.5 scheme=- host=- $hostOnly")
+  for h in [
+    "[nope]",
+    "evil.example/path",
+    "user@evil.example",
+    "host:",
+    "host:70000",
+    ":80",
+    "[::1]x",
+  ]
+    assertEq(
+      from("10.0.0.5", [("X-Forwarded-Host", h)]),
+      s"remote=10.0.0.5 scheme=- host=- $hostOnly",
+    )
   assertEq(from("10.0.0.5", [("X-Forwarded-Host", "x".repeat(255))]).contains("host=-"), false)
   assertEq(from("10.0.0.5", [("X-Forwarded-Host", "x".repeat(256))]).contains("host=-"), true)
 
@@ -236,56 +281,78 @@ proxyMalformedDropsSchemeAndHost()
   assertEq(
     from(
       "10.0.0.5",
-      [("X-Forwarded-For", "unknown"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", "a.example")]
+      [
+        ("X-Forwarded-For", "unknown"),
+        ("X-Forwarded-Proto", "https"),
+        ("X-Forwarded-Host", "a.example"),
+      ],
     ),
-    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]"
+    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]",
   )
 
 // The client, scheme and host `from` reports behind a trusted peer for a `Forwarded` of `v`.
 forwardedOf(v: string) -> string = from("10.0.0.5", [("Forwarded", v)])
 
-@test("`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines")
+@test(
+  "`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines"
+)
 proxyForwarded()
   val kept = "peer=10.0.0.5 kept=[Forwarded]"
   assertEq(
     forwardedOf("for=203.0.113.9;proto=https;host=shop.example"),
-    s"remote=203.0.113.9 scheme=https host=shop.example $kept"
+    s"remote=203.0.113.9 scheme=https host=shop.example $kept",
   )
   assertEq(
     forwardedOf("For=203.0.113.9;Proto=HTTPS;Host=Shop.Example"),
-    s"remote=203.0.113.9 scheme=https host=shop.example $kept"
+    s"remote=203.0.113.9 scheme=https host=shop.example $kept",
   )
-  assertEq(forwardedOf("for=\"[2001:db8::1]:4711\";proto=https"), s"remote=2001:db8::1 scheme=https host=- $kept")
+  assertEq(
+    forwardedOf("for=\"[2001:db8::1]:4711\";proto=https"),
+    s"remote=2001:db8::1 scheme=https host=- $kept",
+  )
   assertEq(forwardedOf("for=\"203.0.113.9:80\""), s"remote=203.0.113.9 scheme=- host=- $kept")
-  assertEq(forwardedOf("for=203.0.113.9;by=10.0.0.5;ext=1"), s"remote=203.0.113.9 scheme=- host=- $kept")
+  assertEq(
+    forwardedOf("for=203.0.113.9;by=10.0.0.5;ext=1"),
+    s"remote=203.0.113.9 scheme=- host=- $kept",
+  )
   assertEq(
     forwardedOf("for=6.6.6.6;proto=http, for=203.0.113.9;proto=https, for=10.0.0.4;proto=http"),
-    s"remote=203.0.113.9 scheme=https host=- $kept"
+    s"remote=203.0.113.9 scheme=https host=- $kept",
   )
   assertEq(
     forwardedOf("for=6.6.6.6;host=evil.example, for=203.0.113.9;host=real.example"),
-    s"remote=203.0.113.9 scheme=- host=real.example $kept"
+    s"remote=203.0.113.9 scheme=- host=real.example $kept",
   )
   assertEq(
     from("10.0.0.5", [("Forwarded", "for=6.6.6.6"), ("forwarded", "for=203.0.113.9, for=10.0.0.4")]),
-    s"remote=203.0.113.9 scheme=- host=- $kept"
+    s"remote=203.0.113.9 scheme=- host=- $kept",
   )
   assertEq(forwardedOf("for=\"a,b\";host=x.example"), s"remote=10.0.0.5 scheme=- host=- $kept")
   assertEq(forwardedOf("for=\"203.0.113.9\\\"\""), s"remote=10.0.0.5 scheme=- host=- $kept")
   assertEq(forwardedOf("for=\"\\2\\0\\3.0.113.9\""), s"remote=203.0.113.9 scheme=- host=- $kept")
-  assertEq(forwardedOf("for=203.0.113.9;;proto=https;"), s"remote=203.0.113.9 scheme=https host=- $kept")
+  assertEq(
+    forwardedOf("for=203.0.113.9;;proto=https;"),
+    s"remote=203.0.113.9 scheme=https host=- $kept",
+  )
   assertEq(forwardedOf(", for=203.0.113.9,,"), s"remote=203.0.113.9 scheme=- host=- $kept")
   assertEq(forwardedOf(""), s"remote=10.0.0.5 scheme=- host=- $kept")
 
 @test("`Forwarded` wins over the X-Forwarded headers, and an untrusted peer's is removed")
 proxyForwardedPrecedence()
   assertEq(
-    from("10.0.0.5", [("Forwarded", "for=203.0.113.9"), ("X-Forwarded-For", "6.6.6.6"), ("X-Forwarded-Proto", "https")]),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[Forwarded, X-Forwarded-For, X-Forwarded-Proto]"
+    from(
+      "10.0.0.5",
+      [
+        ("Forwarded", "for=203.0.113.9"),
+        ("X-Forwarded-For", "6.6.6.6"),
+        ("X-Forwarded-Proto", "https"),
+      ],
+    ),
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[Forwarded, X-Forwarded-For, X-Forwarded-Proto]",
   )
   assertEq(
     from("1.2.3.4", [("Forwarded", "for=203.0.113.9"), ("X-Forwarded-For", "6.6.6.6")]),
-    "remote=1.2.3.4 scheme=- host=- peer=- kept=[]"
+    "remote=1.2.3.4 scheme=- host=- peer=- kept=[]",
   )
 
 @test("a malformed `Forwarded` is worthless, and the X-Forwarded headers are not read in its place")
@@ -303,13 +370,13 @@ proxyForwardedMalformed()
     "for=203.0.113.9;host=a;host=b",
     "for=a\"b\"",
     "for=\"1.1.1.1\"x",
-    "for=\"1.1.1.1\\"
+    "for=\"1.1.1.1\\",
   ]
   for v in malformed
     assertEq(forwardedOf(v), peer)
   assertEq(
     from("10.0.0.5", [("Forwarded", "for=203.0.113.9"), ("Forwarded", "proto=https")]),
-    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[Forwarded, Forwarded]"
+    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[Forwarded, Forwarded]",
   )
   val client = "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[Forwarded]"
   assertEq(forwardedOf("for=203.0.113.9;proto=ftp;host=x y"), client)
@@ -320,47 +387,51 @@ proxyHopLimit()
   val few = TrustedProxies(["10.0.0.0/8"], maxHops = 3)
   assertEq(
     via(few, Some("10.0.0.5"), xff("203.0.113.9, 10.0.0.1, 10.0.0.2")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(
     via(few, Some("10.0.0.5"), xff("203.0.113.9, 10.0.0.1, 10.0.0.2, 10.0.0.3")),
-    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(
-    via(few, Some("10.0.0.5"), [("Forwarded", "for=203.0.113.9, for=10.0.0.1, for=10.0.0.2, for=10.0.0.3")]),
-    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[Forwarded]"
+    via(
+      few,
+      Some("10.0.0.5"),
+      [("Forwarded", "for=203.0.113.9, for=10.0.0.1, for=10.0.0.2, for=10.0.0.3")],
+    ),
+    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[Forwarded]",
   )
   val one = TrustedProxies(["10.0.0.0/8"], maxHops = 1)
   assertEq(
     via(one, Some("10.0.0.5"), xff("203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(
     via(one, Some("10.0.0.5"), xff("1.1.1.1, 203.0.113.9")),
-    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
 
 @test("no trusted blocks trusts nothing; the all-addresses blocks trust every peer of their family")
 proxyAllOrNothing()
   assertEq(
     via(TrustedProxies(), Some("10.0.0.5"), xff("203.0.113.9")),
-    "remote=10.0.0.5 scheme=- host=- peer=- kept=[]"
+    "remote=10.0.0.5 scheme=- host=- peer=- kept=[]",
   )
   assertEq(
     via(TrustedProxies(["0.0.0.0/0"]), Some("198.51.100.7"), xff("203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=198.51.100.7 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=198.51.100.7 kept=[X-Forwarded-For]",
   )
   assertEq(
     via(TrustedProxies(["0.0.0.0/0"]), Some("::1"), xff("203.0.113.9")),
-    "remote=::1 scheme=- host=- peer=- kept=[]"
+    "remote=::1 scheme=- host=- peer=- kept=[]",
   )
   assertEq(
     via(TrustedProxies(["::/0"]), Some("fe80::1"), xff("203.0.113.9")),
-    "remote=203.0.113.9 scheme=- host=- peer=fe80::1 kept=[X-Forwarded-For]"
+    "remote=203.0.113.9 scheme=- host=- peer=fe80::1 kept=[X-Forwarded-For]",
   )
   assertEq(
     via(TrustedProxies(["::/0"]), Some("10.0.0.5"), xff("203.0.113.9")),
-    "remote=10.0.0.5 scheme=- host=- peer=- kept=[]"
+    "remote=10.0.0.5 scheme=- host=- peer=- kept=[]",
   )
 
 @test("`isTrusted` answers whether an address is in a trusted block")
@@ -376,7 +447,7 @@ proxyIsTrusted()
 proxyKeepsRequest()
   val echo: Handler = r -> Response.text(
     200,
-    s"${r.method} ${r.target} ${r.header("X-Other").getOrElse("-")} ${r.text}"
+    s"${r.method} ${r.target} ${r.header("X-Other").getOrElse("-")} ${r.text}",
   )
   val covered = proxyTrust.middleware(echo)
   for peer in ["10.0.0.5", "8.8.8.8"]
@@ -385,26 +456,31 @@ proxyKeepsRequest()
       "/p?q=1",
       [("X-Other", "kept"), ("X-Forwarded-For", "1.1.1.1")],
       Array.tabulate(2, i -> byte(65 + i)),
-      remote = Some(peer)
+      remote = Some(peer),
     )
     assertEq(covered(request).text, "POST /p?q=1 kept AB")
 
 @test("a request that did not pass the middleware has no forwarding, and its host is the header's")
 proxyNotPassed()
   val plain = ServerRequest("GET", "/", [("Host", "h.example")], remote = Some("10.0.0.5"))
-  assertEq(s"${plain.forwarding.isDefined} ${plain.scheme} ${plain.host}", "false None Some(h.example)")
+  assertEq(
+    s"${plain.forwarding.isDefined} ${plain.scheme} ${plain.host}",
+    "false None Some(h.example)",
+  )
   assertEq(s"${ServerRequest("GET", "/").host}", "None")
 
 @test("the peer is kept beside the client's address in the request's `forwarding`")
 proxyForwardingValue()
   val resolved: Handler = r -> Response.text(
     200,
-    s"${r.forwarding.map(f -> s"${f.peer} ${f.address} ${f.scheme} ${f.host}")}"
+    s"${r.forwarding.map(f -> s"${f.peer} ${f.address} ${f.scheme} ${f.host}")}",
   )
   val request = ServerRequest("GET", "/", xff("2001:db8::1"), remote = Some("10.0.0.5"))
   assertEq(proxyTrust.middleware(resolved)(request).text, "Some(10.0.0.5 2001:db8::1 None None)")
 
-@test("two middlewares in a row: the inner sees the client as its peer, untrusted, and keeps the outer's forwarding")
+@test(
+  "two middlewares in a row: the inner sees the client as its peer, untrusted, and keeps the outer's forwarding"
+)
 proxyTwice()
   val twice = proxyTrust.middleware(proxyTrust.middleware(proxySeenHandler))
   val request = ServerRequest("GET", "/", xff("203.0.113.9, 10.0.0.4"), remote = Some("10.0.0.5"))
@@ -466,7 +542,10 @@ proxyPrefixTextTrap()
 proxyPrefixTrap()
   _ = Cidr("10.0.0.0/33")
 
-@test("a trusted block that is not an address traps where the block is made", should_trap: "is not an IP address")
+@test(
+    "a trusted block that is not an address traps where the block is made",
+    should_trap: "is not an IP address",
+)
 proxyBadAddressTrap()
   _ = TrustedProxies(["10.0.0/8"])
 
@@ -503,7 +582,13 @@ val proxyBuiltApp = router()
   .mount("/api", router().post("/items", proxySeenHandler))
 
 // The status, `X-Client`, `Allow` and body `table` answers for `method` `target` from `peer`.
-answered(table: RouteTable, method: string, target: string, peer: string, headers: Vector[(string, string)]) -> string
+answered(
+    table: RouteTable,
+    method: string,
+    target: string,
+    peer: string,
+    headers: Vector[(string, string)],
+) -> string
   val response = table.handle(ServerRequest(method, target, headers, remote = Some(peer)))
   s"${response.status} ${response.header("X-Client").getOrElse("-")} ${response.header("Allow").getOrElse("-")} ${response.text.trim}"
 
@@ -512,48 +597,62 @@ proxyTableAnswers(table: RouteTable)
   val all = [
     ("X-Forwarded-For", "6.6.6.6, 203.0.113.9"),
     ("X-Forwarded-Proto", "https"),
-    ("X-Forwarded-Host", "Shop.Example")
+    ("X-Forwarded-Host", "Shop.Example"),
   ]
   assertEq(
     answered(table, "GET", "/who", "10.0.0.5", all),
-    "200 203.0.113.9 - remote=203.0.113.9 scheme=https host=shop.example peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]"
+    "200 203.0.113.9 - remote=203.0.113.9 scheme=https host=shop.example peer=10.0.0.5 kept=[X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host]",
   )
   assertEq(
     answered(table, "GET", "/who", "198.51.100.7", all),
-    "200 198.51.100.7 - remote=198.51.100.7 scheme=- host=- peer=- kept=[]"
+    "200 198.51.100.7 - remote=198.51.100.7 scheme=- host=- peer=- kept=[]",
   )
   assertEq(
     answered(table, "GET", "/who", "10.0.0.5", xff("unknown, 203.0.113.9")),
-    "200 203.0.113.9 - remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "200 203.0.113.9 - remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(
     answered(table, "GET", "/who", "10.0.0.5", xff("203.0.113.9, unknown")),
-    "200 10.0.0.5 - remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "200 10.0.0.5 - remote=10.0.0.5 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
   assertEq(
-    answered(table, "GET", "/who", "fd00::1", [("Forwarded", "for=\"[2001:DB8::7]:443\";proto=https, for=10.0.0.4")]),
-    "200 2001:db8::7 - remote=2001:db8::7 scheme=https host=- peer=fd00::1 kept=[Forwarded]"
+    answered(
+      table,
+      "GET",
+      "/who",
+      "fd00::1",
+      [("Forwarded", "for=\"[2001:DB8::7]:443\";proto=https, for=10.0.0.4")],
+    ),
+    "200 2001:db8::7 - remote=2001:db8::7 scheme=https host=- peer=fd00::1 kept=[Forwarded]",
   )
   assertEq(
     answered(table, "GET", "/who", "fe80::1", [("Forwarded", "for=203.0.113.9")]),
-    "200 fe80::1 - remote=fe80::1 scheme=- host=- peer=- kept=[]"
+    "200 fe80::1 - remote=fe80::1 scheme=- host=- peer=- kept=[]",
   )
   assertEq(
     answered(table, "POST", "/api/items", "::ffff:10.0.0.5", xff("203.0.113.9")),
-    "200 203.0.113.9 - remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
+    "200 203.0.113.9 - remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]",
   )
-  assertEq(answered(table, "GET", "/nothing", "10.0.0.5", xff("203.0.113.9")), "404 203.0.113.9 - Not Found")
-  assertEq(answered(table, "GET", "/nothing", "198.51.100.7", xff("203.0.113.9")), "404 198.51.100.7 - Not Found")
+  assertEq(
+    answered(table, "GET", "/nothing", "10.0.0.5", xff("203.0.113.9")),
+    "404 203.0.113.9 - Not Found",
+  )
+  assertEq(
+    answered(table, "GET", "/nothing", "198.51.100.7", xff("203.0.113.9")),
+    "404 198.51.100.7 - Not Found",
+  )
   assertEq(
     answered(table, "GET", "/api/items", "10.0.0.5", xff("203.0.113.9")),
-    "405 203.0.113.9 POST Method Not Allowed"
+    "405 203.0.113.9 POST Method Not Allowed",
   )
   assertEq(
     answered(table, "DELETE", "/who", "198.51.100.7", xff("203.0.113.9")),
-    "405 198.51.100.7 GET, HEAD Method Not Allowed"
+    "405 198.51.100.7 GET, HEAD Method Not Allowed",
   )
 
-@test("at the root of a block-form table: trusted and untrusted peers, spoofed chains, IPv4 and IPv6, the 404 and 405")
+@test(
+  "at the root of a block-form table: trusted and untrusted peers, spoofed chains, IPv4 and IPv6, the 404 and 405"
+)
 proxyBlockTable()
   proxyTableAnswers(compiled(proxyBlockApp))
 
@@ -582,12 +681,16 @@ gzippedRequest() -> ServerRequest =
 
 @test("the trusted-proxy middleware outside one setting a body decoding: the body is decoded")
 proxyBeforeDecoding()
-  val table = compiled(router().use(trustedProxies(["10.0.0.0/8"]), gunzipping).post("/body", readWhole))
+  val table = compiled(
+    router().use(trustedProxies(["10.0.0.0/8"]), gunzipping).post("/body", readWhole)
+  )
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
 
 @test("a body decoding set outside the trusted-proxy middleware survives it")
 proxyAfterDecoding()
-  val table = compiled(router().use(gunzipping, trustedProxies(["10.0.0.0/8"])).post("/body", readWhole))
+  val table = compiled(
+    router().use(gunzipping, trustedProxies(["10.0.0.0/8"])).post("/body", readWhole)
+  )
   assertEq(table.handle(gzippedRequest()).text, "203.0.113.9 hello")
 
 // Sends `text` on a connection of its own and answers the body of all the server sends back.
@@ -622,7 +725,10 @@ counted(r: ServerRequest) -> Response
   val forwarded = r.header("X-Forwarded-For").getOrElse("-")
   val client = r.remote.getOrElse("-")
   val learned = r.forwarding.map(f -> f.peer).getOrElse("-")
-  Response.text(200, s"remote $client, peer $learned, xff $forwarded, streamed ${r.bodyStreamed}, read $total")
+  Response.text(
+    200,
+    s"remote $client, peer $learned, xff $forwarded, streamed ${r.bodyStreamed}, read $total",
+  )
 
 sized(target: string, body: string) -> string =
   s"POST $target HTTP/1.1\r\nHost: t\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\nContent-Length: ${body.byteLength}\r\n\r\n$body"
@@ -631,7 +737,9 @@ chunked(target: string, body: string) -> string =
   val size = body.byteLength.toRadix(16)
   s"POST $target HTTP/1.1\r\nHost: t\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n$size\r\n$body\r\n0\r\n\r\n"
 
-@test("served with streamed bodies: the request handed on keeps its body unread, trusted or stripped")
+@test(
+  "served with streamed bodies: the request handed on keeps its body unread, trusted or stripped"
+)
 proxyStreamed()
   val app = router
     scope("/trusted")
@@ -641,26 +749,39 @@ proxyStreamed()
       use(trustedProxies([]))
       post("/body", counted)
   val table = compiled(app)
-  assertEq(table.endpoints.map(e -> s"${e.method} ${e.pattern}"), Vector("POST /trusted/body", "POST /untrusted/body"))
+  assertEq(
+    table.endpoints.map(e -> s"${e.method} ${e.pattern}"),
+    Vector("POST /trusted/body", "POST /untrusted/body"),
+  )
   val direct = ServerRequest(
     "POST",
     "/trusted/body",
     [("Host", "t"), ("X-Forwarded-For", "203.0.113.9")],
-    remote = Some("127.0.0.1")
+    remote = Some("127.0.0.1"),
   )
-  assertEq(table.handle(direct).text, "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed false, read 0")
+  assertEq(
+    table.handle(direct).text,
+    "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed false, read 0",
+  )
   val buffered = proxyOk(http.serve("127.0.0.1", 0, table.handle, date = false))
   assertEq(
     exchange(buffered, sized("/trusted/body", "abc")),
-    "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed false, read 3"
+    "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed false, read 3",
   )
   assertEq(
     exchange(buffered, sized("/untrusted/body", "abc")),
-    "remote 127.0.0.1, peer -, xff -, streamed false, read 3"
+    "remote 127.0.0.1, peer -, xff -, streamed false, read 3",
   )
   buffered.stop()
   val server = proxyOk(
-    http.serve("127.0.0.1", 0, table.handle, maxBodyBytes = 16, date = false, streamsBody = _ -> true)
+    http.serve(
+      "127.0.0.1",
+      0,
+      table.handle,
+      maxBodyBytes = 16,
+      date = false,
+      streamsBody = _ -> true,
+    )
   )
   defer server.stop()
   val body = "x".repeat(100)
@@ -672,5 +793,5 @@ proxyStreamed()
   assertEq(exchange(server, chunked("/untrusted/body", body)), untrusted)
   assertEq(
     exchange(server, sized("/trusted/body", "")),
-    "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed true, read 0"
+    "remote 203.0.113.9, peer 127.0.0.1, xff 203.0.113.9, streamed true, read 0",
   )

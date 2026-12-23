@@ -15,10 +15,17 @@ import dev.turbineserver.turbine.{
 // A handler answering whether its request's body was left on the connection and how many bytes it
 // read of it.
 counted(name: string) -> Handler =
-  r -> Response.text(200, s"$name streamed=${r.bodyStreamed} ${r.bodyReader().readAll().ok.get.length}")
+  r -> Response.text(
+    200,
+    s"$name streamed=${r.bodyStreamed} ${r.bodyReader().readAll().ok.get.length}",
+  )
 
 // Whether `table` streams a request of `method` for `target`.
-streams(table: RouteTable, method: string, target: string) -> bool = table.streamsBody(ServerRequest(method, target))
+streams(
+    table: RouteTable,
+    method: string,
+    target: string,
+) -> bool = table.streamsBody(ServerRequest(method, target))
 
 // Each endpoint of `table` that streams, as its method and full pattern.
 streamedEndpoints(table: RouteTable) -> Vector[string] =
@@ -47,45 +54,56 @@ sideBySide()
     router().streaming("POST", "/uploads", counted("upload")).post("/uploads/:id", counted("note")).streaming(
       "PUT",
       "/uploads/:id",
-      counted("replace")
+      counted("replace"),
     ).get("/uploads", say("list"))
   )
   assert(streams(table, "POST", "/uploads"))
-  assert(!streams(table, "POST", "/uploads/7"))
+  assert(not streams(table, "POST", "/uploads/7"))
   assert(streams(table, "PUT", "/uploads/7"))
-  assert(!streams(table, "GET", "/uploads"))
+  assert(not streams(table, "GET", "/uploads"))
   assertEq(streamedEndpoints(table), ["POST /uploads", "PUT /uploads/:id"])
   assertEq(sent(table, "POST", "/uploads", "text/plain", "abc"), "200 upload streamed=false 3")
 
 @test("a method no route of the path has (405) and a path no route matches (404) do not stream")
 refusedDoNotStream()
   val table = compiled(
-    router().streaming("POST", "/uploads", counted("upload")).streaming("PUT", "/files/*rest", say("f"))
+    router().streaming(
+      "POST",
+      "/uploads",
+      counted("upload"),
+    ).streaming("PUT", "/files/*rest", say("f"))
   )
-  assert(!streams(table, "PATCH", "/uploads"))
+  assert(not streams(table, "PATCH", "/uploads"))
   assertEq(got(table, "PATCH", "/uploads").split(" ")(0), "405")
-  assert(!streams(table, "POST", "/nothing"))
-  assert(!streams(table, "POST", "/uploads/7"))
-  assert(!streams(table, "POST", "/files/a"))
-  assert(!streams(table, "PUT", "/elsewhere/a"))
+  assert(not streams(table, "POST", "/nothing"))
+  assert(not streams(table, "POST", "/uploads/7"))
+  assert(not streams(table, "POST", "/files/a"))
+  assert(not streams(table, "PUT", "/elsewhere/a"))
   assert(streams(table, "PUT", "/files/a/b"))
 
 @test("streaming routes under mounts and nested routers stream at their full paths only")
 underMounts()
   val avatars = router().streaming("POST", "/avatar", counted("avatar")).get("/avatar", say("show"))
   val users = router().post("/", counted("create")).mount("/:id", avatars)
-  val api = router().use(tag("api")).mount("/users", users).streaming("POST", "/import", counted("import"))
+  val api = router().use(tag("api")).mount("/users", users).streaming(
+    "POST",
+    "/import",
+    counted("import"),
+  )
   val table = compiled(router().mount("/api", api).mount("/v2", api))
   for root in ["/api", "/v2"]
     assert(streams(table, "POST", root + "/users/7/avatar"))
     assert(streams(table, "POST", root + "/import"))
-    assert(!streams(table, "GET", root + "/users/7/avatar"))
-    assert(!streams(table, "POST", root + "/users"))
-  assert(!streams(table, "POST", "/users/7/avatar"))
-  assert(!streams(table, "POST", "/avatar"))
+    assert(not streams(table, "GET", root + "/users/7/avatar"))
+    assert(not streams(table, "POST", root + "/users"))
+  assert(not streams(table, "POST", "/users/7/avatar"))
+  assert(not streams(table, "POST", "/avatar"))
   assertEq(
     streamedEndpoints(table),
-    ["POST /api/users/:id/avatar", "POST /api/import", "POST /v2/users/:id/avatar", "POST /v2/import"]
+    [
+      "POST /api/users/:id/avatar", "POST /api/import", "POST /v2/users/:id/avatar",
+      "POST /v2/import"
+    ],
   )
 
 @test("the block form declares streaming routes, in scopes and beside typed ones")
@@ -98,110 +116,130 @@ blockForm()
       post("/files", (s: BodyStream) -> s"${s.reader().readAll().ok.get.length}")
   val table = compiled(api)
   assert(streams(table, "POST", "/uploads"))
-  assert(!streams(table, "POST", "/notes"))
+  assert(not streams(table, "POST", "/notes"))
   assert(streams(table, "PUT", "/users/7/avatar"))
   assert(streams(table, "POST", "/users/7/files"))
-  assert(!streams(table, "GET", "/users/7/files"))
-  assertEq(streamedEndpoints(table), ["POST /uploads", "PUT /users/:id/avatar", "POST /users/:id/files"])
+  assert(not streams(table, "GET", "/users/7/files"))
+  assertEq(
+    streamedEndpoints(table),
+    ["POST /uploads", "PUT /users/:id/avatar", "POST /users/:id/files"],
+  )
 
-@test("the predicate chooses the route dispatch chooses across literal, parameter and `*name` patterns")
+@test(
+  "the predicate chooses the route dispatch chooses across literal, parameter and `*name` patterns"
+)
 agreesWithDispatch()
-  val streamed = ["POST /files/*rest", "POST /files/:name/raw", "POST /:any/upload", "GET /feed/:id"]
+  val streamed = [
+    "POST /files/*rest", "POST /files/:name/raw", "POST /:any/upload", "GET /feed/:id"
+  ]
   val table = compiled(
     router().streaming(
       "POST",
       "/files/*rest",
-      say("rest")
+      say("rest"),
     ).post("/files/:name", say("name")).post("/files/fixed", say("fixed")).streaming(
       "POST",
       "/files/:name/raw",
-      say("raw")
+      say("raw"),
     ).post(
       "/files/fixed/raw",
-      say("fixed raw")
+      say("fixed raw"),
     ).streaming("POST", "/:any/upload", say("any")).post(
       "/files/upload",
-      say("files upload")
+      say("files upload"),
     ).get(
       "/files/*rest",
-      say("get rest")
+      say("get rest"),
     ).streaming("GET", "/feed/:id", say("feed")).post("/feed/:id", say("post feed"))
   )
   val targets = [
-    "/feed/1", "/feed/", "/feed", "/files", "/files/", "/files/a", "/files/fixed", "/files/a/raw", "/files/fixed/raw",
-    "/files/a/b/c", "/files/upload", "/x/upload", "/x/upload/y", "/files/caf%C3%A9/raw", "/files/a%2Fb", "/nothing"
+    "/feed/1", "/feed/", "/feed", "/files", "/files/", "/files/a", "/files/fixed", "/files/a/raw",
+    "/files/fixed/raw", "/files/a/b/c", "/files/upload", "/x/upload", "/x/upload/y",
+    "/files/caf%C3%A9/raw", "/files/a%2Fb", "/nothing"
   ]
   for method in ["POST", "GET", "HEAD", "PUT"]
     for target in targets
       agrees(table, method, target, streamed)
-  assert(!streams(table, "POST", "/files/a"))
+  assert(not streams(table, "POST", "/files/a"))
   assert(streams(table, "POST", "/files/a/b"))
   assert(streams(table, "POST", "/files"))
-  assert(!streams(table, "POST", "/files/fixed/raw"))
+  assert(not streams(table, "POST", "/files/fixed/raw"))
   assert(streams(table, "POST", "/files/caf%C3%A9/raw"))
 
 @test("a `HEAD` request takes the streaming of the `GET` route that answers it")
 headTakesGet()
   val table = compiled(
-    router().streaming("GET", "/feed", say("feed")).get("/page", say("page")).head("/page2", say("h"))
+    router().streaming(
+      "GET",
+      "/feed",
+      say("feed"),
+    ).get("/page", say("page")).head("/page2", say("h"))
   )
   assert(streams(table, "HEAD", "/feed"))
-  assert(!streams(table, "HEAD", "/page"))
-  assert(!streams(table, "HEAD", "/page2"))
+  assert(not streams(table, "HEAD", "/page"))
+  assert(not streams(table, "HEAD", "/page2"))
 
 @test("a typed handler taking a `BodyStream` streams its route, directly or through route data")
 typedStreams()
   val table = compiled(
     router().post(
       "/raw/:id",
-      (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}"
+      (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}",
     ).put(
       "/data/:id",
-      (u: Upload) -> s"${u.id} ${u.body.reader().readAll().ok.get.length}"
-    ).post("/plain/:id", (id: long, p: Plain) -> s"$id ${p.text}").post("/request", (r: ServerRequest) -> "request")
+      (u: Upload) -> s"${u.id} ${u.body.reader().readAll().ok.get.length}",
+    ).post(
+      "/plain/:id",
+      (id: long, p: Plain) -> s"$id ${p.text}",
+    ).post("/request", (r: ServerRequest) -> "request")
   )
   assert(streams(table, "POST", "/raw/1"))
   assert(streams(table, "PUT", "/data/1"))
-  assert(!streams(table, "POST", "/plain/1"))
-  assert(!streams(table, "POST", "/request"))
+  assert(not streams(table, "POST", "/plain/1"))
+  assert(not streams(table, "POST", "/request"))
   assertEq(sent(table, "POST", "/raw/4", "text/plain", "abcd"), "200 4 4")
   assertEq(sent(table, "PUT", "/data/5", "text/plain", "ab"), "200 5 2")
 
-@test("a typed handler reading the body both whole and as it arrives, or streaming it twice, is refused")
+@test(
+  "a typed handler reading the body both whole and as it arrives, or streaming it twice, is refused"
+)
 typedConflicts()
   assertEq(
     problemsOf(router().post("/a", (p: Plain, s: BodyStream) -> "a")),
-    "the route POST `/a` does not fit its handler: its handler reads the body both whole and as it arrives"
+    "the route POST `/a` does not fit its handler: its handler reads the body both whole and as it arrives",
   )
   assertEq(
     problemsOf(router().post("/a", (s: BodyStream, p: Plain) -> "a")),
-    "the route POST `/a` does not fit its handler: its handler reads the body both whole and as it arrives"
+    "the route POST `/a` does not fit its handler: its handler reads the body both whole and as it arrives",
   )
   assertEq(
     problemsOf(router().post("/a", (s: BodyStream, t: BodyStream) -> "a")),
-    "the route POST `/a` does not fit its handler: its handler reads the body as it arrives in 2 inputs"
+    "the route POST `/a` does not fit its handler: its handler reads the body as it arrives in 2 inputs",
   )
   assertEq(
     problemsOf(router().mount("/n/:id", router().put("/", (u: Upload, p: Plain) -> "u"))),
-    "the route PUT `/n/:id` does not fit its handler: its handler reads the body both whole and as it arrives"
+    "the route PUT `/n/:id` does not fit its handler: its handler reads the body both whole and as it arrives",
   )
   assertEq(
     problemsOf(router().mount("/n/:id", router().put("/", (n: Note, s: BodyStream) -> "n"))),
-    "the route PUT `/n/:id` does not fit its handler: its handler reads the body both whole and as it arrives"
+    "the route PUT `/n/:id` does not fit its handler: its handler reads the body both whole and as it arrives",
   )
   assertEq(
     problemsOf(router().mount("/n/:id", router().put("/", (u: Upload, s: BodyStream) -> "u"))),
-    "the route PUT `/n/:id` does not fit its handler: its handler reads the body as it arrives in 2 inputs"
+    "the route PUT `/n/:id` does not fit its handler: its handler reads the body as it arrives in 2 inputs",
   )
   assertEq(problemsOf(router().post("/a", (p: Plain, q: Plain) -> "a")), "compiles")
-  assertEq(problemsOf(router().mount("/n/:id", router().put("/", (n: Note, p: Plain) -> "n"))), "compiles")
+  assertEq(
+    problemsOf(router().mount("/n/:id", router().put("/", (n: Note, p: Plain) -> "n"))),
+    "compiles",
+  )
 
 @test("`RouteTable.serve` streams a streaming route's upload past the buffered-body limit")
 servesStreamed()
   val table = compiled(
     router().streaming("POST", "/uploads", counted("upload")).post("/notes", counted("note")).post(
       "/typed/:id",
-      (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}"
+      (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}",
     ).mount("/api", router().streaming("PUT", "/files/*rest", counted("file")))
   )
   val server = table.serve("127.0.0.1", 0, maxBodyBytes = 16).ok.get
@@ -209,7 +247,10 @@ servesStreamed()
   val base = s"http://127.0.0.1:${server.port()}"
   val big = "x".repeat(1000)
   assertEq(http.post(base + "/uploads", big, "text/plain").ok.get.text, "upload streamed=true 1000")
-  assertEq(http.put(base + "/api/files/a/b", big, "text/plain").ok.get.text, "file streamed=true 1000")
+  assertEq(
+    http.put(base + "/api/files/a/b", big, "text/plain").ok.get.text,
+    "file streamed=true 1000",
+  )
   assertEq(http.post(base + "/typed/3", big, "text/plain").ok.get.text, "3 1000")
   assertEq(http.post(base + "/notes", "small", "text/plain").ok.get.text, "note streamed=false 5")
   assertEq(http.post(base + "/notes", big, "text/plain").ok.get.status, 413)
@@ -225,9 +266,9 @@ handleAloneBuffers()
   defer plain.shutdown()
   assertEq(
     http.post(s"http://127.0.0.1:${server.port()}/uploads", "abc", "text/plain").ok.get.text,
-    "upload streamed=true 3"
+    "upload streamed=true 3",
   )
   assertEq(
     http.post(s"http://127.0.0.1:${plain.port()}/uploads", "abc", "text/plain").ok.get.text,
-    "upload streamed=false 3"
+    "upload streamed=false 3",
   )

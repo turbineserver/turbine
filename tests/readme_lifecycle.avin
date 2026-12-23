@@ -7,7 +7,10 @@ import avin.net.http
 import avin.net.http.{Response, ServerListen}
 import avin.threads.{Atomic, sleep, spawn}
 import avin.time.{millis, seconds}
-import dev.turbineserver.turbine.{get, lifecycle, Lifecycle, router, Router, RouteTable, service, Service}
+
+import dev.turbineserver.turbine.{
+  get, lifecycle, Lifecycle, router, Router, RouteTable, service, Service
+}
 
 // A pool of database connections, opened before the server listens and closed once it has drained.
 class ReadmePool(val url: string): Service
@@ -23,14 +26,22 @@ class ReadmePool(val url: string): Service
     open.store(false)
     Ok(())
 
-  query(sql: string) -> string = if open.load() then s"the rows of $sql" else fail("the pool is closed")
+  query(sql: string) -> string = if open.load() then s"the rows of $sql" else fail(
+    "the pool is closed"
+  )
 
   isOpen() -> bool = open.load()
 
 // The routes, given the pool they read and the lifecycle whose state they answer.
 readmeRoutes(pool: ReadmePool, life: Lifecycle) -> Router = router
   get("/items", () -> pool.query("items"))
-  get("/readyz", () -> if life.isReady() then Response.text(200, "ok") else Response.text(503, s"${life.state()}"))
+  get(
+    "/readyz",
+    () -> if life.isReady() then Response.text(200, "ok") else Response.text(
+      503,
+      s"${life.state()}",
+    ),
+  )
 
 // The README's `main`, compiled and not run, since it serves on port 8080 until a signal.
 readmeShopMain()
@@ -39,10 +50,12 @@ readmeShopMain()
   val life = lifecycle([pool, mailer], grace = seconds(5), deadline = seconds(30))
   val table = readmeRoutes(pool, life).compile().ok.get
   life.serve(table, "0.0.0.0", 8080) match
-    Ok(ended) -> if !ended.drained then eprintln("requests were still running at the deadline")
+    Ok(ended) -> if not ended.drained then eprintln("requests were still running at the deadline")
     Err(e) -> eprintln(e.message)
 
-@test("the README's shop starts its pool before it serves, answers from it, and closes it once stopped")
+@test(
+  "the README's shop starts its pool before it serves, answers from it, and closes it once stopped"
+)
 readmeShopRuns()
   val pool = ReadmePool("postgres://localhost/shop")
   val mailed = Atomic(0)
@@ -57,7 +70,7 @@ readmeShopRuns()
   val table = readmeRoutes(pool, life).compile().ok.get
   val port = Atomic(0)
   val client = spawn(() ->
-    while !life.isReady() do sleep(millis(5))
+    while not life.isReady() do sleep(millis(5))
     val base = s"http://127.0.0.1:${port.load()}"
     val answers = s"${http.get(base + "/items").ok.get.text} ${http.get(base + "/readyz").ok.get.status}"
     life.requestStop()
@@ -70,7 +83,7 @@ readmeShopRuns()
       Err(e) -> Err(e))
   assertEq(client.join(), "the rows of items 200")
   assert(ended.ok.get.drained)
-  assert(!pool.isOpen())
+  assert(not pool.isOpen())
   assertEq(mailed.load(), 1)
 
 // The README's restart example: the socket options that let a new process bind the port of a draining one.

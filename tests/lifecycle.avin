@@ -17,8 +17,8 @@ import avin.threads.{Atomic, sleep, spawn}
 import avin.time.{millis, monotonic, seconds}
 
 import dev.turbineserver.turbine.{
-  Draining, Ended, forcedStatus, Lifecycle, lifecycle, LifecycleError, ListenFailed, Ready, router, RouteTable, service,
-  Service, SignalRefused, StartFailed, Starting, Stopped, StopFailure
+  Draining, Ended, forcedStatus, Lifecycle, lifecycle, LifecycleError, ListenFailed, Ready, router,
+  RouteTable, service, Service, SignalRefused, StartFailed, Starting, Stopped, StopFailure
 }
 
 // What happened, in order, across threads.
@@ -65,7 +65,7 @@ baseOf(held: Atomic[Option[TcpServer]]) -> string = s"http://127.0.0.1:${held.lo
 
 // Waits until `life` is ready.
 awaitReady(life: Lifecycle)
-  while !life.isReady() do sleep(millis(5))
+  while not life.isReady() do sleep(millis(5))
 
 // The status and body of a response, or `refused` where there was none.
 described(r: Result[Response, http.HttpError]) -> string = r match
@@ -99,7 +99,10 @@ signalled(life: Lifecycle, sig: int, twice: bool) -> (Ended, string)
 @test("services start in order before the server listens and stop in the reverse after it drains")
 startAndStopOrder()
   val log = Log()
-  val life = lifecycle([logged(log, "db"), logged(log, "cache"), logged(log, "worker")], signals = [])
+  val life = lifecycle(
+    [logged(log, "db"), logged(log, "cache"), logged(log, "worker")],
+    signals = [],
+  )
   val held = Atomic[Option[TcpServer]](None)
   val client = spawn(() ->
     awaitReady(life)
@@ -107,14 +110,21 @@ startAndStopOrder()
     val answer = described(http.get(baseOf(held) + "/ok"))
     life.requestStop()
     answer)
-  val ended = endedOf(life.run(listening(compiled(router().get("/ok", _ -> Response.text(200, "ok"))), held)))
+  val ended = endedOf(
+    life.run(listening(compiled(router().get("/ok", _ -> Response.text(200, "ok"))), held))
+  )
   assertEq(client.join(), "200 ok")
-  assertEq(log.all(), ["start db", "start cache", "start worker", "ready", "stop worker", "stop cache", "stop db"])
+  assertEq(
+    log.all(),
+    ["start db", "start cache", "start worker", "ready", "stop worker", "stop cache", "stop db"],
+  )
   assertEq(ended, Ended(true, true, false, []))
   assertEq(life.state(), Stopped)
   assertEq(described(http.get(baseOf(held) + "/ok")), "refused")
 
-@test("a service that cannot start stops those already started, newest first, and the server never listens")
+@test(
+  "a service that cannot start stops those already started, newest first, and the server never listens"
+)
 failedStartUnwinds()
   val log = Log()
   val life = lifecycle(
@@ -122,9 +132,9 @@ failedStartUnwinds()
       logged(log, "db"),
       logged(log, "cache"),
       logged(log, "broker", startFails = "no route to broker"),
-      logged(log, "worker")
+      logged(log, "worker"),
     ],
-    signals = []
+    signals = [],
   )
   val outcome = life.run(() ->
     log.add("listen")
@@ -134,33 +144,44 @@ failedStartUnwinds()
   assertEq(life.state(), Stopped)
   assertEq(
     outcome.err.get.message,
-    "the service `broker` did not start: no route to broker"
+    "the service `broker` did not start: no route to broker",
   )
 
-@test("a failed start whose unwinding fails too reports both, and the first service failing starts nothing")
+@test(
+  "a failed start whose unwinding fails too reports both, and the first service failing starts nothing"
+)
 failedStartAndStop()
   val log = Log()
   val life = lifecycle(
     [logged(log, "db", stopFails = "pool busy"), logged(log, "cache", startFails = "full")],
-    signals = []
+    signals = [],
   )
   val outcome = life.run(() -> fail("never listens"))
   assertEq(log.all(), ["start db", "start cache", "stop db"])
   assertEq(
     outcome.err.get.message,
-    "the service `cache` did not start: full; and did not stop: `db` (pool busy)"
+    "the service `cache` did not start: full; and did not stop: `db` (pool busy)",
   )
   val first = Log()
-  val none = lifecycle([logged(first, "db", startFails = "down"), logged(first, "cache")], signals = [])
+  val none = lifecycle(
+    [logged(first, "db", startFails = "down"), logged(first, "cache")],
+    signals = [],
+  )
   assertEq(none.run(() -> fail("never listens")).err.get, StartFailed("db", "down", []))
   assertEq(first.all(), ["start db"])
 
-@test("a service that does not stop cleanly is reported, and the services before it are still stopped")
+@test(
+  "a service that does not stop cleanly is reported, and the services before it are still stopped"
+)
 failedStopContinues()
   val log = Log()
   val life = lifecycle(
-    [logged(log, "db"), logged(log, "cache", stopFails = "flush failed"), logged(log, "worker", stopFails = "stuck")],
-    signals = []
+    [
+      logged(log, "db"),
+      logged(log, "cache", stopFails = "flush failed"),
+      logged(log, "worker", stopFails = "stuck"),
+    ],
+    signals = [],
   )
   val held = Atomic[Option[TcpServer]](None)
   val stopper = spawn(() ->
@@ -168,8 +189,14 @@ failedStopContinues()
     life.requestStop())
   val ended = endedOf(life.run(listening(compiled(router()), held)))
   stopper.join()
-  assertEq(log.all(), ["start db", "start cache", "start worker", "stop worker", "stop cache", "stop db"])
-  assertEq(ended.stopFailures, [StopFailure("worker", "stuck"), StopFailure("cache", "flush failed")])
+  assertEq(
+    log.all(),
+    ["start db", "start cache", "start worker", "stop worker", "stop cache", "stop db"],
+  )
+  assertEq(
+    ended.stopFailures,
+    [StopFailure("worker", "stuck"), StopFailure("cache", "flush failed")],
+  )
   assert(ended.drained)
 
 @test("a server that does not listen stops every service started")
@@ -183,7 +210,9 @@ listenFails()
     other -> fail(s"expected ListenFailed, got $other")
   assertEq(life.state(), Stopped)
 
-@test("a request in flight when the stop is asked finishes before the services stop, the state draining")
+@test(
+  "a request in flight when the stop is asked finishes before the services stop, the state draining"
+)
 drainFinishesInFlight()
   val log = Log()
   val life = lifecycle([logged(log, "db")], signals = [], grace = millis(150))
@@ -227,7 +256,9 @@ deadlinePassed()
   assertEq(late.join(), "200 nap done while stopped")
   held.load().get.join()
 
-@test("the state is starting while services start, ready while serving, draining while they stop, then stopped")
+@test(
+  "the state is starting while services start, ready while serving, draining while they stop, then stopped"
+)
 stateTransitions()
   val seen = Log()
   val holder = Atomic[Option[Lifecycle]](None)
@@ -254,9 +285,14 @@ stateTransitions()
   observer.join()
   assertEq(seen.all(), ["start starting ready=false", "serving ready", "stop draining ready=false"])
   assertEq(life.state(), Stopped)
-  assertEq(Vector(Starting, Ready, Draining, Stopped).map(s -> s.text), ["starting", "ready", "draining", "stopped"])
+  assertEq(
+    Vector(Starting, Ready, Draining, Stopped).map(s -> s.text),
+    ["starting", "ready", "draining", "stopped"],
+  )
 
-@test("a stop asked for while the services start ends the start: the rest never start, and nothing listens")
+@test(
+  "a stop asked for while the services start ends the start: the rest never start, and nothing listens"
+)
 stopWhileStarting()
   val log = Log()
   val slow = service(
@@ -300,7 +336,12 @@ serverStoppedElsewhere()
 secondRequestForces()
   val log = Log()
   val forces = Log()
-  val life = lifecycle([logged(log, "db")], signals = [], grace = seconds(5), onForce = recording(forces))
+  val life = lifecycle(
+    [logged(log, "db")],
+    signals = [],
+    grace = seconds(5),
+    onForce = recording(forces),
+  )
   val held = Atomic[Option[TcpServer]](None)
   val asker = spawn(() ->
     awaitReady(life)
@@ -314,13 +355,15 @@ secondRequestForces()
   assert((monotonic().micros - began) / 1000 < 2000)
   assertEq(forces.all(), ["forced by none status 1"])
   assert(life.isForced())
-  assert(ended.served && ended.forced)
+  assert(ended.served and ended.forced)
   assertEq(ended.stopFailures, [])
   assertEq(log.all(), ["start db", "forcing while draining", "stop db"])
   life.requestStop()
   assertEq(forces.all(), ["forced by none status 1"])
 
-@test("SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143")
+@test(
+  "SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143"
+)
 terminateTwiceForces()
   val log = Log()
   val forces = Log()
@@ -330,7 +373,7 @@ terminateTwiceForces()
   assert((monotonic().micros - began) / 1000 < 2000)
   assertEq(between, "draining")
   assertEq(forces.all(), ["forced by 15 status 143"])
-  assert(ended.served && ended.forced)
+  assert(ended.served and ended.forced)
   assertEq(ended.stopFailures, [])
   assertEq(log.all(), ["start db", "stop db"])
 
@@ -349,7 +392,11 @@ interruptTwiceForces()
 interruptDrains()
   val log = Log()
   val forces = Log()
-  val life = lifecycle([logged(log, "db")], signals = [signal.Interrupt], onForce = recording(forces))
+  val life = lifecycle(
+    [logged(log, "db")],
+    signals = [signal.Interrupt],
+    onForce = recording(forces),
+  )
   val (ended, _) = signalled(life, signal.Interrupt, false)
   assertEq(ended, Ended(true, true, false, []))
   assertEq(forces.all(), [])
@@ -405,7 +452,9 @@ val sharing: ListenOptions = ListenOptions(reusePort = true, connections = Serve
 // A table whose `/who` answers `name`.
 named(name: string) -> RouteTable = compiled(router().get("/who", _ -> Response.text(200, name)))
 
-@test("a second server binds the port of a draining one with reusePort, and answers once the first has ended")
+@test(
+  "a second server binds the port of a draining one with reusePort, and answers once the first has ended"
+)
 restartWithReusePort()
   val life = lifecycle([], signals = [])
   val first = Atomic[Option[TcpServer]](None)
@@ -424,12 +473,12 @@ restartWithReusePort()
   // The system decides which of the two answers a new connection (some share them, some give them all
   // to the newest listener); either answers every one.
   var answers = Vector.empty[string]()
-  for i in 0 ..< 20 do answers = answers :+ described(http.get(base + "/who"))
-  assert(answers.forall(a -> a == "200 old" || a == "200 new"))
+  for i in 0..<20 do answers = answers :+ described(http.get(base + "/who"))
+  assert(answers.forall(a -> a == "200 old" or a == "200 new"))
   life.requestStop()
   assertEq(running.join(), Ended(true, true, false, []))
   var after = Vector.empty[string]()
-  for i in 0 ..< 20 do after = after :+ described(http.get(base + "/who"))
+  for i in 0..<20 do after = after :+ described(http.get(base + "/who"))
   assertEq(after.distinct, ["200 new"])
   second.stop()
   second.join()
@@ -485,7 +534,7 @@ lifecycleServeTakesListen()
     life.requestStop())
   assertEq(
     endedOf(life.serve(compiled(router()), "127.0.0.1", other.port(), listen = sharing)),
-    Ended(true, true, false, [])
+    Ended(true, true, false, []),
   )
   stopper.join()
   other.stop()
