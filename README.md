@@ -119,20 +119,24 @@ val renames = router
 `Result[User, StatusError]` ends early with an error (see [Errors](#errors)).
 
 **Errors.** A handler that does not fit its pattern is a `RouteError` from `compile`, before the
-router serves: more path inputs than the pattern binds, a parameter no input reads, a single-segment
-type at a `*name` parameter or `PathRest` at a `:name` one, a route data field naming a parameter the
-route does not bind, a path field without `@Bound` or a `@Bound` field not read from the path. A
+router serves: more path inputs than the full pattern binds, a parameter no input reads, a
+single-segment type at a `*name` parameter or `PathRest` at a `:name` one, a route data field naming
+a parameter the route does not bind, a path field without `@Bound` or a `@Bound` field not read from
+the path. A
 value that does not read as its type is answered `400` naming it at request time, never a trap:
 ``the route parameter `id` is `abc`, which is not a long``.
 
-**Mount prefixes.** Positions count only the parameters of the route's own pattern, as written in
-the router that declares it. A parameter bound by the prefix the router is mounted under takes no
-position; it is reached by name, through a route data field. So a router means the same wherever it
-is mounted:
+**Mount prefixes.** Positions are counted in the full pattern a route is reached through, its mount
+and scope prefixes included. A handler taking no more path inputs than its own pattern binds reads
+its own parameters, first to last, wherever its router is mounted. One taking more reads the rest
+from its prefixes: its path inputs line up with the last parameters of the full pattern, so a nested
+resource takes its parent's parameter as its first input. A prefix's parameter is also reached by
+name, through a route data field:
 
 ```avin
 val members = router
   get("/:id", (id: long) -> s"member $id")
+  get("/:id/role", (org: string, id: long) -> s"member $id of $org")
   get("/:id/org", (m: Membership) -> s"${m.id} of ${m.org}")
 
 data Membership(@Bound org: string, @Bound id: long) derives RouteData
@@ -142,9 +146,14 @@ val orgs = router
   mount("/teams/:org/members", members)
 ```
 
-Here `/orgs/acme/members/7` answers `member 7`: `id` is the first parameter of `members`' own
-pattern, and `:org` is not counted. Mounting `members` under a prefix that binds no `org` is a
-`RouteError`, since its second route reads `org` by name.
+Here `/orgs/acme/members/7` answers `member 7`, its handler reading only its own `id`, and
+`/orgs/acme/members/7/role` answers `member 7 of acme`, its handler taking one input more than
+`/:id/role` binds, which reads the prefix's `org`. A route data field reads a parameter by its name;
+a positional input reads whichever parameter stands at its place, whatever it is named. Each place a
+router is mounted is checked on its own when the root router is compiled: under `/people`, a prefix
+binding nothing, both `/people/:id/role`, whose handler takes two inputs from a full pattern binding
+one, and `/people/:id/org`, which reads `org` by name, are `RouteError`s. `Router.endpoints()`
+describes a prefix's parameter with the type the input reading it reads it as.
 
 ### Specificity, not declaration order
 

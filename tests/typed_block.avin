@@ -1,8 +1,8 @@
 module tests
 
-// Typed handlers through the block form, and how positions count under a mount: only the
-// parameters of a route's own pattern are positional, and a parameter its mount prefix binds is
-// reached by name, so a router means the same wherever it is mounted.
+// Typed handlers through the block form, and how positions count under a mount: a handler reading no
+// more than its own pattern binds reads its own parameters wherever it is mounted, one reading more
+// reads the rest from its prefix, and a parameter its mount prefix binds is reached by name too.
 
 import avin.net.http.{Handler, Response, ServerRequest}
 
@@ -119,13 +119,14 @@ typedMountedTwice()
   assertEq(got(table, "/teams/b/members/7/org"), "200 b 7")
 
 @test(
-  "a prefix parameter never fills a position: a child handler taking two path inputs for one own parameter is refused"
+  "a child handler taking two path inputs for one own parameter reads the first from the prefix"
 )
-mountedNoExtraPosition()
+mountedExtraPosition()
   val child = router().get("/:id", (org: string, id: string) -> s"$org $id")
+  assertEq(got(compiled(router().mount("/orgs/:org", child)), "/orgs/acme/7"), "200 acme 7")
   assertEq(
-    problemsOf(router().mount("/orgs/:org", child)),
-    "the route GET `/orgs/:org/:id` does not fit its handler: its pattern binds 1 parameters and its handler takes 2 from the path",
+    problemsOf(router().mount("/people", child)),
+    "the route GET `/people/:id` does not fit its handler: its full pattern binds 1 parameter and its handler takes 2 from the path",
   )
 
 @test(
