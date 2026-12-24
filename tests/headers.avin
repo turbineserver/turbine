@@ -168,11 +168,11 @@ refusedHeaders()
   )
   assertEq(
     problemsOf(router().get("/", (c: Chunky) -> "x")),
-    "the route GET `/` does not fit its handler: the field `te` of `Chunky` reads the header `transfer-encoding`, which frames the message or manages the connection and is the server's",
+    "the route GET `/` does not fit its handler: the field `te` of `Chunky` reads the header `Transfer-Encoding`, which frames the message or manages the connection and is the server's",
   )
   assertEq(
     problemsOf(router().get("/", (s: Spaced) -> "x")),
-    "the route GET `/` does not fit its handler: the field `id` of `Spaced` reads `x id`, which is not a header name",
+    "the route GET `/` does not fit its handler: the field `id` of `Spaced` reads `X Id`, which is not a header name",
   )
   assertEq(
     problemsOf(router().get("/", (e: Empty) -> "x")),
@@ -185,7 +185,50 @@ refusedHeaders()
       HeaderOfTheServer("Hopping", "upgrade", "upgrade"),
     ),
   )
-  assertEq(Spaced.problems(), Vector(NotAHeaderName("Spaced", "id", "x id")))
+  assertEq(Spaced.problems(), Vector(NotAHeaderName("Spaced", "id", "X Id")))
+
+data Sentence(@HeaderName("Not A Header") id: string) derives Headers
+
+@test("a name that is not a header name is quoted as `@HeaderName` writes it")
+badNameAsWritten()
+  assertEq(
+    problemsOf(router().get("/", (s: Sentence) -> "x")),
+    "the route GET `/` does not fit its handler: the field `id` of `Sentence` reads `Not A Header`, which is not a header name",
+  )
+  assertEq(Sentence.problems(), Vector(NotAHeaderName("Sentence", "id", "Not A Header")))
+
+data Miscased(
+    @HeaderName("Content-length") length: long,
+    @HeaderName("UPGRADE") upgrade: string,
+    @HeaderName("tE") te: string,
+) derives Headers
+
+@test("a header the server keeps is refused in any case, and quoted as `@HeaderName` writes it")
+serverHeaderAsWritten()
+  assertEq(
+    Miscased.problems(),
+    Vector(
+      HeaderOfTheServer("Miscased", "length", "Content-length"),
+      HeaderOfTheServer("Miscased", "upgrade", "UPGRADE"),
+      HeaderOfTheServer("Miscased", "te", "tE"),
+    ),
+  )
+
+data Lengths(@HeaderName("Content-length") length: long) derives Headers
+
+@test("the message for a server header quotes the spelling `@HeaderName` gives")
+serverHeaderMessage()
+  assertEq(
+    problemsOf(router().get("/", (l: Lengths) -> "x")),
+    "the route GET `/` does not fit its handler: the field `length` of `Lengths` reads the header `Content-length`, which frames the message or manages the connection and is the server's",
+  )
+
+// `\u{212a}` is the Kelvin sign, which is not a token character though its lower case is `k`.
+data Kelvin(@HeaderName("\u{212a}eep-Alive") alive: string) derives Headers
+
+@test("a name is checked as written, not as its lower case")
+nameCheckedAsWritten()
+  assertEq(Kelvin.problems(), Vector(NotAHeaderName("Kelvin", "alive", "\u{212a}eep-Alive")))
 
 data Hosted(
     host: string,

@@ -265,8 +265,8 @@ class QueryReader(
 // The headers that frame the message or manage the connection, `Content-Length`, `Transfer-Encoding`,
 // `Trailer`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE` and `Upgrade`, are the server's, and
 // a field reading one is a `HeaderOfTheServer` problem of `compile`, as a name that is not a token is
-// a `NotAHeaderName` one. Every other header may be read, `Host`, `Content-Type` and `Authorization`
-// among them, and is described as read.
+// a `NotAHeaderName` one. Both problems quote the name as `@HeaderName` writes it. Every other header
+// may be read, `Host`, `Content-Type` and `Authorization` among them, and is described as read.
 trait Headers: Input
 
 derive Headers for T
@@ -284,10 +284,14 @@ derive Headers for T
 data HeaderName(name: string)
 impl Annotation for HeaderName
 
-// The header the `Headers` field `f` reads, in lower case: the one its `@HeaderName` names, or else
-// its own name with a hyphen before each upper-case letter that follows a lower-case one or a digit.
-private headerOf(f: FieldShape) -> string = f.annotation[HeaderName]() match
-  Some(h) -> h.name.toLower
+// The header the `Headers` field `f` reads, in lower case.
+private headerOf(f: FieldShape) -> string = spelledHeader(f).toLower
+
+// The header the `Headers` field `f` reads, as the program spells it: the one its `@HeaderName`
+// names, in the case written there, or else its own name with a hyphen before each upper-case letter
+// that follows a lower-case one or a digit, in lower case.
+private spelledHeader(f: FieldShape) -> string = f.annotation[HeaderName]() match
+  Some(h) -> h.name
   None -> hyphenated(f.name)
 
 // `name` in lower case, with a hyphen before each upper-case letter that follows a lower-case one or a
@@ -348,9 +352,9 @@ class HeaderCheck(private val owner: string, val problems: Vector[HandlerProblem
   override variant(v: VariantShape) -> HeaderCheck = self
 
   field[F: ParamType](f: FieldShape) -> HeaderCheck
-    val name = headerOf(f)
+    val name = spelledHeader(f)
     if not isToken(name) then HeaderCheck(owner, problems :+ NotAHeaderName(owner, f.name, name))
-    else if serverHeaders.contains(name) then HeaderCheck(
+    else if serverHeaders.contains(name.toLower) then HeaderCheck(
       owner,
       problems :+ HeaderOfTheServer(owner, f.name, name),
     )
