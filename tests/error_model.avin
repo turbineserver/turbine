@@ -306,6 +306,22 @@ trapped()
   )
   assertEq(client.get("/api/t").text, "b 500")
 
+@test("a handler trapping on a missing map key keeps the request's key out of its 500")
+missingKeyTrapped()
+  val sessions = {"known-token": "ana"}
+  val lookup: Handler = r -> Response.text(200, sessions(r.header("X-Token").getOrElse("")))
+  val client = TestClient.served(compiled(router().get("/plain", lookup).mount(
+    "/api",
+    router().errorFormat(fmt("b")).get("/x", lookup),
+  )))
+  defer client.close()
+  val plain = client.request("GET", "/plain").header("X-Token", "tok-hunter2").send()
+  assertEq(s"${plain.status} ${plain.text}", "500 Internal Server Error\n")
+  val api = client.request("GET", "/api/x").header("X-Token", "tok-hunter2").send()
+  assertEq(s"${api.status} ${api.text}", "500 b 500")
+  val known = client.request("GET", "/plain").header("X-Token", "known-token").send()
+  assertEq(s"${known.status} ${known.text}", "200 ana")
+
 // A typed handler that traps.
 trap() -> string = fail("secret")
 
