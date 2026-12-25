@@ -50,11 +50,13 @@ data Note(@Bound id: long, body: Plain) derives RouteData
 
 @test("a streaming route streams and a buffered route beside it does not")
 sideBySide()
-  val table = compiled(router().streaming("POST", "/uploads", counted("upload")).post("/uploads/:id", counted("note")).streaming(
-    "PUT",
-    "/uploads/:id",
-    counted("replace"),
-  ).get("/uploads", say("list")))
+  val table = compiled(
+    router()
+      .streaming("POST", "/uploads", counted("upload"))
+      .post("/uploads/:id", counted("note"))
+      .streaming("PUT", "/uploads/:id", counted("replace"))
+      .get("/uploads", say("list"))
+  )
   assert(streams(table, "POST", "/uploads"))
   assert(not streams(table, "POST", "/uploads/7"))
   assert(streams(table, "PUT", "/uploads/7"))
@@ -64,11 +66,11 @@ sideBySide()
 
 @test("a method no route of the path has (405) and a path no route matches (404) do not stream")
 refusedDoNotStream()
-  val table = compiled(router().streaming(
-    "POST",
-    "/uploads",
-    counted("upload"),
-  ).streaming("PUT", "/files/*rest", say("f")))
+  val table = compiled(router().streaming("POST", "/uploads", counted("upload")).streaming(
+    "PUT",
+    "/files/*rest",
+    say("f"),
+  ))
   assert(not streams(table, "PATCH", "/uploads"))
   assertEq(got(table, "PATCH", "/uploads").split(" ")(0), "405")
   assert(not streams(table, "POST", "/nothing"))
@@ -118,29 +120,26 @@ blockForm()
     ["POST /uploads", "PUT /users/:id/avatar", "POST /users/:id/files"],
   )
 
-@test("the predicate chooses the route dispatch chooses across literal, parameter and `*name` patterns")
+@test(
+  "the predicate chooses the route dispatch chooses across literal, parameter and `*name` patterns"
+)
 agreesWithDispatch()
   val streamed = [
     "POST /files/*rest", "POST /files/:name/raw", "POST /:any/upload", "GET /feed/:id"
   ]
-  val table = compiled(router().streaming(
-    "POST",
-    "/files/*rest",
-    say("rest"),
-  ).post("/files/:name", say("name")).post("/files/fixed", say("fixed")).streaming(
-    "POST",
-    "/files/:name/raw",
-    say("raw"),
-  ).post(
-    "/files/fixed/raw",
-    say("fixed raw"),
-  ).streaming("POST", "/:any/upload", say("any")).post(
-    "/files/upload",
-    say("files upload"),
-  ).get(
-    "/files/*rest",
-    say("get rest"),
-  ).streaming("GET", "/feed/:id", say("feed")).post("/feed/:id", say("post feed")))
+  val table = compiled(
+    router()
+      .streaming("POST", "/files/*rest", say("rest"))
+      .post("/files/:name", say("name"))
+      .post("/files/fixed", say("fixed"))
+      .streaming("POST", "/files/:name/raw", say("raw"))
+      .post("/files/fixed/raw", say("fixed raw"))
+      .streaming("POST", "/:any/upload", say("any"))
+      .post("/files/upload", say("files upload"))
+      .get("/files/*rest", say("get rest"))
+      .streaming("GET", "/feed/:id", say("feed"))
+      .post("/feed/:id", say("post feed"))
+  )
   val targets = [
     "/feed/1", "/feed/", "/feed", "/files", "/files/", "/files/a", "/files/fixed", "/files/a/raw",
     "/files/fixed/raw", "/files/a/b/c", "/files/upload", "/x/upload", "/x/upload/y",
@@ -157,27 +156,25 @@ agreesWithDispatch()
 
 @test("a `HEAD` request takes the streaming of the `GET` route that answers it")
 headTakesGet()
-  val table = compiled(router().streaming(
-    "GET",
-    "/feed",
-    say("feed"),
-  ).get("/page", say("page")).head("/page2", say("h")))
+  val table = compiled(
+    router().streaming("GET", "/feed", say("feed")).get("/page", say("page")).head(
+      "/page2",
+      say("h"),
+    )
+  )
   assert(streams(table, "HEAD", "/feed"))
   assert(not streams(table, "HEAD", "/page"))
   assert(not streams(table, "HEAD", "/page2"))
 
 @test("a typed handler taking a `BodyStream` streams its route, directly or through route data")
 typedStreams()
-  val table = compiled(router().post(
-    "/raw/:id",
-    (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}",
-  ).put(
-    "/data/:id",
-    (u: Upload) -> s"${u.id} ${u.body.reader().readAll().ok.get.length}",
-  ).post(
-    "/plain/:id",
-    (id: long, p: Plain) -> s"$id ${p.text}",
-  ).post("/request", (r: ServerRequest) -> "request"))
+  val table = compiled(
+    router()
+      .post("/raw/:id", (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}")
+      .put("/data/:id", (u: Upload) -> s"${u.id} ${u.body.reader().readAll().ok.get.length}")
+      .post("/plain/:id", (id: long, p: Plain) -> s"$id ${p.text}")
+      .post("/request", (r: ServerRequest) -> "request")
+  )
   assert(streams(table, "POST", "/raw/1"))
   assert(streams(table, "PUT", "/data/1"))
   assert(not streams(table, "POST", "/plain/1"))
@@ -185,7 +182,9 @@ typedStreams()
   assertEq(sent(table, "POST", "/raw/4", "text/plain", "abcd"), "200 4 4")
   assertEq(sent(table, "PUT", "/data/5", "text/plain", "ab"), "200 5 2")
 
-@test("a typed handler reading the body both whole and as it arrives, or streaming it twice, is refused")
+@test(
+  "a typed handler reading the body both whole and as it arrives, or streaming it twice, is refused"
+)
 typedConflicts()
   assertEq(
     problemsOf(router().post("/a", (p: Plain, s: BodyStream) -> "a")),
@@ -219,10 +218,13 @@ typedConflicts()
 
 @test("`RouteTable.serve` streams a streaming route's upload past the buffered-body limit")
 servesStreamed()
-  val table = compiled(router().streaming("POST", "/uploads", counted("upload")).post("/notes", counted("note")).post(
-    "/typed/:id",
-    (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}",
-  ).mount("/api", router().streaming("PUT", "/files/*rest", counted("file"))))
+  val table = compiled(
+    router()
+      .streaming("POST", "/uploads", counted("upload"))
+      .post("/notes", counted("note"))
+      .post("/typed/:id", (id: long, s: BodyStream) -> s"$id ${s.reader().readAll().ok.get.length}")
+      .mount("/api", router().streaming("PUT", "/files/*rest", counted("file")))
+  )
   val server = table.serve("127.0.0.1", 0, maxBodyBytes = 16).ok.get
   defer server.shutdown()
   val base = s"http://127.0.0.1:${server.port()}"

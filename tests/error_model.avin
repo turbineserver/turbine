@@ -19,11 +19,10 @@ import dev.turbineserver.turbine.testing.TestClient
 
 // A format answering `name status detail` with the type `text/x-name` and the header `X-Format: name`.
 fmt(name: string) -> ErrorFormat = (e, _) ->
-  Response.bytes(
-    e.status,
-    s"$name ${e.status} ${e.detail}".trim.utf8,
-    s"text/x-$name",
-  ).withHeader("X-Format", name)
+  Response.bytes(e.status, s"$name ${e.status} ${e.detail}".trim.utf8, s"text/x-$name").withHeader(
+    "X-Format",
+    name,
+  )
 
 // A response's status and its body, trimmed.
 line(r: Response) -> string = s"${r.status} ${r.text.trim}"
@@ -43,10 +42,13 @@ seen(name: string) -> Middleware = next -> r ->
 
 @test("with no format set, every error keeps today's plain-text body")
 defaultBodies()
-  val client = TestClient(compiled(router().get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
-    "/gone",
-    () -> Err[string, StatusError](StatusError(410)),
-  ).get("/why", () -> Err[string, StatusError](StatusError(409, "the name is taken")))))
+  val client = TestClient(compiled(
+    router()
+      .get("/users/:id", (id: long) -> s"user $id")
+      .get("/maybe", () -> None[string])
+      .get("/gone", () -> Err[string, StatusError](StatusError(410)))
+      .get("/why", () -> Err[string, StatusError](StatusError(409, "the name is taken")))
+  ))
   assertEq(line(client.get("/nothing")), "404 Not Found")
   assertEq(line(client.request("POST", "/maybe").send()), "405 Method Not Allowed")
   assertEq(line(client.get("/users/x")), "400 the route parameter `id` is `x`, which is not a long")
@@ -70,10 +72,13 @@ plainFormat()
 
 @test("a root format renders the table's 404 and 405, a decode 400, a `None` and a signalled error")
 rootFormat()
-  val client = TestClient(compiled(router().errorFormat(fmt("j")).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
-    "/why",
-    () -> Err[string, StatusError](StatusError(409, "taken")),
-  )))
+  val client = TestClient(compiled(
+    router()
+      .errorFormat(fmt("j"))
+      .get("/users/:id", (id: long) -> s"user $id")
+      .get("/maybe", () -> None[string])
+      .get("/why", () -> Err[string, StatusError](StatusError(409, "taken")))
+  ))
   assertEq(line(client.get("/users/7")), "200 user 7")
   assertEq(line(client.get("/nothing")), "404 j 404")
   assertEq(line(client.request("PUT", "/maybe").send()), "405 j 405")
@@ -91,20 +96,19 @@ allowKept()
   val clobbering: ErrorFormat = (e, _) -> Response.text(e.status, "x").withHeader(
     "Allow", "NOTHING"
   )
-  val r = TestClient(compiled(router().errorFormat(clobbering).get(
+  val r = TestClient(compiled(router().errorFormat(clobbering).get("/a", say("a")).delete(
     "/a",
-    say("a"),
-  ).delete("/a", say("d")))).post("/a", "")
+    say("d"),
+  ))).post("/a", "")
   assertEq(r.status, 405)
   assertEq(
     r.headers.filter(h -> h.0.equalsIgnoreCase("Allow")),
     Vector(("Allow", "DELETE, GET, HEAD")),
   )
   assertEq(
-    TestClient(compiled(router().errorFormat(fmt("j")).get(
-      "/a",
-      say("a"),
-    ))).put("/a", "").header("Allow"),
+    TestClient(compiled(router().errorFormat(fmt("j")).get("/a", say("a"))))
+      .put("/a", "")
+      .header("Allow"),
     Some("GET, HEAD"),
   )
 
@@ -122,11 +126,9 @@ signalledHeaders()
     router().errorFormat(fmt("j")).get(
       "/limited",
       () ->
-        Err[string, StatusError](StatusError(
-          429,
-          "slow down",
-          [("Retry-After", "30")],
-        ).withHeader("X-Format", "mine"))
+        Err[string, StatusError](StatusError(429, "slow down", [("Retry-After", "30")]).withHeader(
+          "X-Format", "mine"
+        ))
     )
     )
   val r = TestClient(table).get("/limited")
@@ -171,10 +173,11 @@ messages()
 @test("nested mounts each render in the nearest format set over them")
 nestedFormats()
   val v2 = router().errorFormat(fmt("c")).get("/x/:n", (n: long) -> s"$n")
-  val api = router().errorFormat(fmt("b")).get("/x/:id", (id: long) -> s"$id").mount("/v2/:id", v2).mount(
-    "/plain",
-    router().get("/y", () -> None[string]),
-  )
+  val api = router()
+    .errorFormat(fmt("b"))
+    .get("/x/:id", (id: long) -> s"$id")
+    .mount("/v2/:id", v2)
+    .mount("/plain", router().get("/y", () -> None[string]))
   val client = TestClient(compiled(router().errorFormat(fmt("a")).mount("/api", api).mount(
     "/web",
     router().get("/z", say("z")),
@@ -199,11 +202,15 @@ nestedFormats()
 @test("a format set twice on one router renders by the last")
 lastFormatWins()
   assertEq(
-    line(TestClient(compiled(router().errorFormat(fmt("a")).errorFormat(fmt("b")))).get("/nothing")),
+    line(
+      TestClient(compiled(router().errorFormat(fmt("a")).errorFormat(fmt("b")))).get("/nothing")
+    ),
     "404 b 404",
   )
 
-@test("a 404 or 405 takes only the format every router sharing the place shares, as its middleware is")
+@test(
+  "a 404 or 405 takes only the format every router sharing the place shares, as its middleware is"
+)
 sharedFormat()
   val formatted = router().errorFormat(fmt("b")).get("/x", say("x"))
   val bare = router().get("/y", say("y")).post("/x", say("px"))
@@ -306,13 +313,21 @@ trap() -> string = fail("secret")
 timedTrap()
   val limited: Middleware =
     next -> r -> withTimeout(seconds(30), _ -> next(r)).getOrElse(Response.text(503, "late"))
-  val table = compiled(router().errorFormat(fmt("t")).get("/timeout", () -> withTimeout(seconds(30), _ -> trap())).get(
-    "/deadline",
-    () -> withDeadline(now() + seconds(30), _ -> trap()).ok,
-  ).get("/nested", () -> withTimeout(seconds(30), _ -> withTimeout(seconds(20), _ -> trap()).getOrElse("late"))).mount(
-    "/limited",
-    router().use(limited).get("/x", () -> trap()),
-  ).get("/ok", () -> withTimeout(seconds(30), _ -> "ok")))
+  val table = compiled(
+    router()
+      .errorFormat(fmt("t"))
+      .get("/timeout", () -> withTimeout(seconds(30), _ -> trap()))
+      .get("/deadline", () -> withDeadline(now() + seconds(30), _ -> trap()).ok)
+      .get(
+        "/nested",
+        () -> withTimeout(
+          seconds(30),
+          _ -> withTimeout(seconds(20), _ -> trap()).getOrElse("late"),
+        ),
+      )
+      .mount("/limited", router().use(limited).get("/x", () -> trap()))
+      .get("/ok", () -> withTimeout(seconds(30), _ -> "ok"))
+  )
   val client = TestClient.served(table)
   defer client.close()
   for target in ["/timeout", "/deadline", "/nested", "/limited/x"]
@@ -358,10 +373,12 @@ middlewareTrap()
   val late: Middleware = next -> r ->
     val response = next(r)
     fail(s"late ${response.status}")
-  val client = TestClient.served(compiled(router().errorFormat(fmt("r")).mount("/early", router().use(early).errorFormat(fmt("b")).get("/x", say("x"))).mount(
-    "/late",
-    router().use(late).errorFormat(fmt("b")).get("/x", say("x")),
-  )))
+  val client = TestClient.served(compiled(
+    router()
+      .errorFormat(fmt("r"))
+      .mount("/early", router().use(early).errorFormat(fmt("b")).get("/x", say("x")))
+      .mount("/late", router().use(late).errorFormat(fmt("b")).get("/x", say("x")))
+  ))
   defer client.close()
   assertEq(client.get("/early/x").text, "b 500")
   assertEq(client.get("/late/x").text, "b 500")
@@ -392,7 +409,9 @@ nestedTraps()
   defer covering.close()
   assertEq(line(covering.get("/in/x")), "500 b 500")
 
-@test("a trap under a router setting no format is answered by the one it inherits, or by `plainErrors`")
+@test(
+  "a trap under a router setting no format is answered by the one it inherits, or by `plainErrors`"
+)
 inheritedTraps()
   val child = router().use(tripped).get("/x", say("x"))
   val formatted = TestClient.served(compiled(router().errorFormat(fmt("a")).mount(
@@ -405,7 +424,9 @@ inheritedTraps()
   defer plain.close()
   assertEq(line(plain.get("/m/x")), "500 Internal Server Error")
 
-@test("a middleware trapping on a path no route answers is answered by the format of the prefix reached")
+@test(
+  "a middleware trapping on a path no route answers is answered by the format of the prefix reached"
+)
 trapUnderPrefix()
   val api = router().use(tripped).errorFormat(fmt("b")).get("/x", say("x"))
   val client = TestClient.served(compiled(router().errorFormat(fmt("a")).mount("/api", api)))
@@ -443,10 +464,9 @@ streamedTooLong()
     "/read",
     router().use(reading).streaming("POST", "/up", say("up")),
   )
-  val client = TestClient.served(compiled(router().errorFormat(fmt("a")).mount(
-    "/api",
-    api,
-  ).streaming("POST", "/up", within)))
+  val client = TestClient.served(
+    compiled(router().errorFormat(fmt("a")).mount("/api", api).streaming("POST", "/up", within))
+  )
   defer client.close()
   assertEq(line(client.post("/api/up", "short")), "200 read true")
   assertEq(
@@ -474,13 +494,17 @@ val reads: ErrorFormat = (e, request) -> request match
     Response.text(e.status, s"$sent | $added")
   None -> Response.text(e.status, "none")
 
-@test("the format of a trap's 500 and of a failed streamed body reads the request as the server read it")
+@test(
+  "the format of a trap's 500 and of a failed streamed body reads the request as the server read it"
+)
 formatReadsRequest()
   val tenanted: Middleware = next -> r -> next(r.withValue(Tenant("acme")))
-  val api = router().use(tenanted).errorFormat(reads).get("/trap/:id", _ -> fail("no")).get(
-    "/value/:id",
-    r -> errorResponse(r, StatusError(409)),
-  ).streaming("POST", "/up/:id", within)
+  val api = router()
+    .use(tenanted)
+    .errorFormat(reads)
+    .get("/trap/:id", _ -> fail("no"))
+    .get("/value/:id", r -> errorResponse(r, StatusError(409)))
+    .streaming("POST", "/up/:id", within)
   val client = TestClient.served(compiled(router().mount("/api", api)))
   defer client.close()
   assertEq(
@@ -488,9 +512,13 @@ formatReadsRequest()
     "500 GET /api/trap/7 v=2 q | - 0 -",
   )
   assertEq(
-    line(client.request("POST", "/api/up/7").header("X-Id", "q").body(
-      "far too long", "text/plain"
-    ).send()),
+    line(
+      client
+        .request("POST", "/api/up/7")
+        .header("X-Id", "q")
+        .body("far too long", "text/plain")
+        .send()
+    ),
     "413 POST /api/up/7 - q | - 0 -",
   )
   assertEq(line(client.get("/api/value/7")), "409 GET /api/value/7 - - | /api/value/:id 1 acme")
@@ -498,10 +526,12 @@ formatReadsRequest()
 @test("a format that traps is answered by the plain 500")
 formatTraps()
   val broken: ErrorFormat = (_, _) -> fail("the format is broken")
-  val client = TestClient.served(compiled(router().mount(
-    "/b",
-    router().errorFormat(broken).get("/x", _ -> fail("no")),
-  ).get("/ok", say("ok"))))
+  val client = TestClient.served(compiled(
+    router().mount("/b", router().errorFormat(broken).get("/x", _ -> fail("no"))).get(
+      "/ok",
+      say("ok"),
+    )
+  ))
   defer client.close()
   assertEq(line(client.get("/b/x")), "500 Internal Server Error")
   assertEq(line(client.get("/ok")), "200 ok")

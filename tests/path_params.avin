@@ -117,7 +117,9 @@ pathParamNoSchema()
 private val pathUserPosts =
   router().get("/:post", (u: PathUserId, post: long) -> s"user ${u.n} post $post")
 
-@test("a prefix parameter is read as a `PathParam`, and answered 400 naming it where it does not read")
+@test(
+  "a prefix parameter is read as a `PathParam`, and answered 400 naming it where it does not read"
+)
 pathParamPrefix()
   val r = router().mount("/users/:user/posts", pathUserPosts)
   val table = compiled(r)

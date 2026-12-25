@@ -97,7 +97,9 @@ describedPrefixes()
     Vector("path org:, path id: long", "path org: string, path id: long", "path org:, path id:"),
   )
 
-@test("parameters of prefixes at every depth are listed in the full pattern's order, under each mount")
+@test(
+  "parameters of prefixes at every depth are listed in the full pattern's order, under each mount"
+)
 describedNestedPrefixes()
   val inner = router().mount("/in/:org", describedMembers)
   val r = router().mount("/x/:a", inner).mount("/y", inner)
@@ -226,7 +228,9 @@ impl Input for DescribedSlug
 
 data DescribedOwn(@Bound id: DescribedId, @Bound slug: DescribedSlug) derives RouteData
 
-@test("a program's own path input says its type, and one that does not is untyped, or its field's type")
+@test(
+  "a program's own path input says its type, and one that does not is untyped, or its field's type"
+)
 describedOwnInputs()
   assertEq(
     allParameters(router().get("/:id/:slug", (id: DescribedId, slug: DescribedSlug) -> "x")),
@@ -263,7 +267,9 @@ impl Input for DescribedSilent
 
 data DescribedUpload(@Bound id: long, body: BodyStream) derives RouteData
 
-@test("a body is said to be read whole or as it arrives, and not to be read where no input reads it")
+@test(
+  "a body is said to be read whole or as it arrives, and not to be read where no input reads it"
+)
 describedBodies()
   assertEq(
     bodyRead(router().post("/", (b: DescribedSilent) -> "x")),

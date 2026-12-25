@@ -104,10 +104,10 @@ readmeMiddlewareUnmatched()
       get("/stats", readmeStats)
     get("/", readmeHome)
   readmeUnmatchedAnswers(app.compile().ok.get)
-  val built = router().use(readmeTraced).mount(
-    "/admin",
-    router().use(readmeRequireAdmin).get("/stats", readmeStats),
-  ).get("/", readmeHome)
+  val built = router()
+    .use(readmeTraced)
+    .mount("/admin", router().use(readmeRequireAdmin).get("/stats", readmeStats))
+    .get("/", readmeHome)
   readmeUnmatchedAnswers(built.compile().ok.get)
 
 @test("the README's middleware: `traced` covers everything, `requireAdmin` only the admin scope")
@@ -122,10 +122,10 @@ readmeMiddleware()
 
 @test("the README's middleware as a builder answers as the block does")
 readmeMiddlewareBuilder()
-  val app = router().use(readmeTraced).mount(
-    "/admin",
-    router().use(readmeRequireAdmin).get("/stats", readmeStats),
-  ).get("/", readmeHome)
+  val app = router()
+    .use(readmeTraced)
+    .mount("/admin", router().use(readmeRequireAdmin).get("/stats", readmeStats))
+    .get("/", readmeHome)
   readmeMiddlewareAnswers(app.compile().ok.get)
 
 readmeWhoami(r: ServerRequest) -> Response =

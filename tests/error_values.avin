@@ -47,10 +47,12 @@ val refusing: Middleware = _ -> r -> errorResponse(r, refused)
 
 // A router answering the error as a `Result`'s, by `?`, alone, and from a middleware and a raw handler.
 refusals() -> Router =
-  router().get("/err", () -> refuse()).get("/question", () -> refuseThrough()).get("/alone", () -> refused).get(
-    "/raw",
-    (r: ServerRequest) -> errorResponse(r, refused),
-  ).mount("/guarded", router().use(refusing).get("/x", say("x")))
+  router()
+    .get("/err", () -> refuse())
+    .get("/question", () -> refuseThrough())
+    .get("/alone", () -> refused)
+    .get("/raw", (r: ServerRequest) -> errorResponse(r, refused))
+    .mount("/guarded", router().use(refusing).get("/x", say("x")))
 
 // What `client` answers for every refusal under `prefix`.
 assertRefusals(client: TestClient, prefix: string)
@@ -142,10 +144,13 @@ trappingReply() -> string = fail("trapped")
 
 @test("the errors turbine makes itself carry no values")
 ownErrorsCarryNone()
-  val table = compiled(router().errorFormat(carried).get("/users/:id", (id: long) -> s"user $id").get("/maybe", () -> None[string]).get(
-    "/trap",
-    () -> trappingReply(),
-  ))
+  val table = compiled(
+    router()
+      .errorFormat(carried)
+      .get("/users/:id", (id: long) -> s"user $id")
+      .get("/maybe", () -> None[string])
+      .get("/trap", () -> trappingReply())
+  )
   val client = TestClient.served(table)
   defer client.close()
   for (target, status) in [("/nothing", 404), ("/users/x", 400), ("/maybe", 404), ("/trap", 500)]

@@ -69,7 +69,9 @@ middlewareOnUnmatched()
   assertEq(got(table, "/y"), "404 a(b(Not Found))")
   assertEq(got(table, "/"), "404 a(b(Not Found))")
 
-@test("a mounted router's middleware runs around a 404 or 405 under its prefix, and never outside it")
+@test(
+  "a mounted router's middleware runs around a 404 or 405 under its prefix, and never outside it"
+)
 middlewareOnUnmatchedScoped()
   val admin = router().use(tag("admin")).post("/panel", say("panel"))
   val table = compiled(router().use(tag("root")).get("/home", say("home")).mount("/admin", admin))
@@ -85,7 +87,9 @@ middlewareOnUnmatchedScoped()
   assertEq(got(bare, "POST", "/home"), "405 Method Not Allowed")
   assertEq(got(bare, "/admin/nothing"), "404 admin(Not Found)")
 
-@test("on a 404 three mounts deep, the middleware of every router the path reaches runs outer to inner")
+@test(
+  "on a 404 three mounts deep, the middleware of every router the path reaches runs outer to inner"
+)
 middlewareOnUnmatchedNested()
   val leaf = router().use(tag("c")).get("/x", say("x"))
   val middle = router().use(tag("b1"), tag("b2")).mount("/l", leaf).get("/y", say("y"))
@@ -139,7 +143,9 @@ middlewareOnUnmatchedPerMount()
   assertEq(got(table, "POST", "/a/x"), "405 a(s(Method Not Allowed))")
   assertEq(got(table, "POST", "/b/x"), "405 b(s(Method Not Allowed))")
 
-@test("a parameterised mount prefix is reached as a route's pattern is, a literal prefix beating it")
+@test(
+  "a parameterised mount prefix is reached as a route's pattern is, a literal prefix beating it"
+)
 middlewareOnUnmatchedParamPrefix()
   val user = router().use(tag("user")).get("/posts", say("posts"))
   val me = router().use(tag("me")).get("/", say("me"))

@@ -27,7 +27,9 @@ blockVerbs()
   for method in ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "PURGE"]
     assertEq(got(table, method, "/r"), s"200 ${method.toLower}")
 
-@test("a block answers the same endpoints and dispatch as the builder form declaring the same routes")
+@test(
+  "a block answers the same endpoints and dispatch as the builder form declaring the same routes"
+)
 blockEquivalent()
   val users = router().get("/me", say("me")).get("/:id", say("user"))
   val built = router()
@@ -130,7 +132,9 @@ blockScopeAtRoot()
   assertEq(got(table, "/x"), "200 s(x)")
   assertEq(got(table, "/y"), "200 y")
 
-@test("a block's middleware runs in the order written, the first outermost, before or after its routes")
+@test(
+  "a block's middleware runs in the order written, the first outermost, before or after its routes"
+)
 blockMiddlewareOrder()
   val api = router
     get("/x", say("x"))
@@ -171,7 +175,9 @@ blockMiddlewareShortCircuit()
   assertEq(got(table, "/open"), "200 open")
   assertEq(got(table, "/admin/x"), "401 outer(denied)")
 
-@test("a scope's middleware answering without its handler answers its unmatched requests, and no others")
+@test(
+  "a scope's middleware answering without its handler answers its unmatched requests, and no others"
+)
 blockMiddlewareShortCircuitUnmatched()
   val api = router
     get("/open", say("open"))
@@ -346,10 +352,11 @@ blockConflicts()
     get("/users/:name", say("b"))
     get("/x", say("x"))
     get("/x", say("y"))
-  val built = router().get("/users/:id", say("a")).get(
-    "/users/:name",
-    say("b"),
-  ).get("/x", say("x")).get("/x", say("y"))
+  val built = router()
+    .get("/users/:id", say("a"))
+    .get("/users/:name", say("b"))
+    .get("/x", say("x"))
+    .get("/x", say("y"))
   assertEq(problems(block), problems(built))
   assertEq(problems(block).map(p -> p.message), problems(built).map(p -> p.message))
   assertEq(problems(block).length, 2)

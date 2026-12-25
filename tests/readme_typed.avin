@@ -29,7 +29,9 @@ val readmeOrgs = router
   mount("/orgs/:org/members", readmeMembers)
   mount("/teams/:org/members", readmeMembers)
 
-@test("the README's typed handlers: positions by type, a raw lambda beside them, a 400 for a bad value")
+@test(
+  "the README's typed handlers: positions by type, a raw lambda beside them, a 400 for a bad value"
+)
 readmeTyped()
   val table = compiled(readmeNotes)
   assertEq(got(table, "/health"), "200 ok")

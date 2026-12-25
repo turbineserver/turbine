@@ -92,7 +92,10 @@ proxySpoofed()
 proxyLinesAndEmpties()
   val client = "remote=203.0.113.9 scheme=- host=- peer=10.0.0.5 kept=[X-Forwarded-For]"
   assertEq(
-    from("10.0.0.5", [("X-Forwarded-For", "6.6.6.6"), ("x-forwarded-for", "203.0.113.9, 10.0.0.4")]),
+    from(
+      "10.0.0.5",
+      [("X-Forwarded-For", "6.6.6.6"), ("x-forwarded-for", "203.0.113.9, 10.0.0.4")],
+    ),
     client,
   )
   assertEq(from("10.0.0.5", xff("203.0.113.9,, ,10.0.0.4,")), client)
@@ -246,7 +249,9 @@ proxySchemeAndHost()
     s"remote=203.0.113.9 scheme=https host=- peer=10.0.0.5 $all",
   )
 
-@test("a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes")
+@test(
+  "a forwarded host is a name or an IP literal with an optional port, and no more than 255 bytes"
+)
 proxyHostForms()
   val hostOnly = "peer=10.0.0.5 kept=[X-Forwarded-Host]"
   assertEq(
@@ -290,7 +295,9 @@ proxyMalformedDropsSchemeAndHost()
 // The client, scheme and host `from` reports behind a trusted peer for a `Forwarded` of `v`.
 forwardedOf(v: string) -> string = from("10.0.0.5", [("Forwarded", v)])
 
-@test("`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines")
+@test(
+  "`Forwarded` (RFC 7239): parameters in any case, quoted values, ports, several elements and lines"
+)
 proxyForwarded()
   val kept = "peer=10.0.0.5 kept=[Forwarded]"
   assertEq(
@@ -319,7 +326,10 @@ proxyForwarded()
     s"remote=203.0.113.9 scheme=- host=real.example $kept",
   )
   assertEq(
-    from("10.0.0.5", [("Forwarded", "for=6.6.6.6"), ("forwarded", "for=203.0.113.9, for=10.0.0.4")]),
+    from(
+      "10.0.0.5",
+      [("Forwarded", "for=6.6.6.6"), ("forwarded", "for=203.0.113.9, for=10.0.0.4")],
+    ),
     s"remote=203.0.113.9 scheme=- host=- $kept",
   )
   assertEq(forwardedOf("for=\"a,b\";host=x.example"), s"remote=10.0.0.5 scheme=- host=- $kept")
@@ -726,7 +736,9 @@ chunked(target: string, body: string) -> string =
   val size = body.byteLength.toRadix(16)
   s"POST $target HTTP/1.1\r\nHost: t\r\nX-Forwarded-For: 203.0.113.9\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n$size\r\n$body\r\n0\r\n\r\n"
 
-@test("served with streamed bodies: the request handed on keeps its body unread, trusted or stripped")
+@test(
+  "served with streamed bodies: the request handed on keeps its body unread, trusted or stripped"
+)
 proxyStreamed()
   val app = router
     scope("/trusted")

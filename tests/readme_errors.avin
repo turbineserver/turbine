@@ -64,7 +64,9 @@ readmeErrorAnswers(table: RouteTable)
   assertEq(got(table, "/nothing"), "404 Not Found")
   assertEq(got(table, "/"), "200 home")
 
-@test("the README's error example: a signalled 404, a decode 400 and a middleware's 401 in one format")
+@test(
+  "the README's error example: a signalled 404, a decode 400 and a middleware's 401 in one format"
+)
 readmeErrors()
   readmeErrorAnswers(compiled(readmeErrorSite))
 

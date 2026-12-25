@@ -74,7 +74,9 @@ prefixNested()
     ),
   )
 
-@test("a handler reading no more than its own parameters reads them from the first, under any prefix")
+@test(
+  "a handler reading no more than its own parameters reads them from the first, under any prefix"
+)
 prefixOwnFirst()
   val child = router().get("/:id/:slug", (id: long, d: PrefixSlug) -> s"$id ${d.slug}")
   val table = compiled(router().mount("/orgs/:org", child))
@@ -83,7 +85,9 @@ prefixOwnFirst()
 // A route data type reading a slug by name.
 data PrefixSlug(@Bound slug: string) derives RouteData
 
-@test("one router under a prefix with the parameter and one without: only the route without is refused")
+@test(
+  "one router under a prefix with the parameter and one without: only the route without is refused"
+)
 prefixMountedTwice()
   assertEq(
     problemsOf(router().mount("/orgs/:org/posts", orgPosts).mount("/posts", orgPosts)),
@@ -123,12 +127,13 @@ prefixWithRest()
   val table = compiled(router().mount("/orgs/:org/files", child))
   assertEq(got(table, "/orgs/acme/files/a/b"), "200 acme a/b")
 
-@test("prefix parameters by position beside a query and a route data type reading the prefix by name")
+@test(
+  "prefix parameters by position beside a query and a route data type reading the prefix by name"
+)
 prefixBesideOthers()
-  val child = router().get(
-    "/:post",
-    (org: long, post: long, l: Listing) -> s"$org $post page ${l.page}",
-  ).get("/:post/data", (org: long, post: long, u: OrgUser) -> s"$org $post ${u.org} ${u.id}")
+  val child = router()
+    .get("/:post", (org: long, post: long, l: Listing) -> s"$org $post page ${l.page}")
+    .get("/:post/data", (org: long, post: long, u: OrgUser) -> s"$org $post ${u.org} ${u.id}")
   val table = compiled(router().mount("/orgs/:org/users/:id/posts", child))
   assertEq(got(table, "/orgs/1/users/2/posts/3?page=4"), "200 2 3 page 4")
   assertEq(got(table, "/orgs/1/users/2/posts/3/data"), "200 2 3 1 2")

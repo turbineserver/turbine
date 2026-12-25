@@ -89,7 +89,9 @@ private users() -> Router = router
   get("/:id", (id: string) -> s"user $id")
   get("/:id/org", (u: OrgUser) -> s"${u.org} ${u.id}")
 
-@test("under a parameterised prefix, a child's handler reads its own first parameter at position one")
+@test(
+  "under a parameterised prefix, a child's handler reads its own first parameter at position one"
+)
 mountedOwnPosition()
   val table = compiled(router().mount("/orgs/:org/users", users()))
   assertEq(got(table, "/orgs/acme/users/7"), "200 user 7")
@@ -113,7 +115,9 @@ typedMountedTwice()
   assertEq(got(table, "/orgs/a/users/7/org"), "200 a 7")
   assertEq(got(table, "/teams/b/members/7/org"), "200 b 7")
 
-@test("a child handler taking two path inputs for one own parameter reads the first from the prefix")
+@test(
+  "a child handler taking two path inputs for one own parameter reads the first from the prefix"
+)
 mountedExtraPosition()
   val child = router().get("/:id", (org: string, id: string) -> s"$org $id")
   assertEq(got(compiled(router().mount("/orgs/:org", child)), "/orgs/acme/7"), "200 acme 7")

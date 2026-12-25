@@ -123,11 +123,11 @@ class TestClient private (
       None -> ()
 
   private inProcess(r: TestRequest, given: Vector[(string, string)]) -> Response
-    val sized = if r.content.length > 0 then defaulted(
-      given,
-      "Content-Length",
-      s"${r.content.length}",
-    ) else given
+    val sized =
+      if r.content.length > 0
+        defaulted(given, "Content-Length", s"${r.content.length}")
+      else
+        given
     val request = ServerRequest(
       r.method,
       r.target,
@@ -183,7 +183,13 @@ class TestRequest private (
   // The request with the query parameter `name=value` added after any its target has, each encoded by
   // `Url.encode`.
   query(name: string, value: string) -> TestRequest
-    val joiner = if target.indexOf('?') < 0 then "?" else if target.endsWith("?") or target.endsWith("&") then "" else "&"
+    val joiner =
+      if target.indexOf('?') < 0
+        "?"
+      elif target.endsWith("?") or target.endsWith("&")
+        ""
+      else
+        "&"
     TestRequest(
       client,
       method,
@@ -204,7 +210,8 @@ class TestRequest private (
       client,
       method,
       target,
-      headers.filter(h -> not h.0.equalsIgnoreCase("Content-Type")) :+ ("Content-Type", contentType),
+      headers.filter(h -> not h.0.equalsIgnoreCase("Content-Type"))
+        :+ ("Content-Type", contentType),
       bytes,
       address,
     )

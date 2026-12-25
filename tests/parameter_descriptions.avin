@@ -219,7 +219,9 @@ describeBlockForm()
     get("/:id", (id: long) -> "x", about = About(parameters = {"di": "The id"}))
   assertEq(problems(bad), Vector(UnknownDescribedParameter("GET", "/:id", "di")))
 
-@test("routes that describe no parameter list each with an empty text, and compile and serve as before")
+@test(
+  "routes that describe no parameter list each with an empty text, and compile and serve as before"
+)
 describeNothing()
   val r = router()
     .get(
@@ -238,11 +240,15 @@ describeNothing()
 
 @test("descriptions change nothing a request is served with")
 describedServes()
-  val table = compiled(router().get(
-    "/orgs/:org/:id",
-    (d: DescribedPathData) -> s"${d.org} ${d.id}",
-    about = About(parameters = {"org": "O"}),
-  ).get("/people", (p: PagedQuery) -> s"page ${p.page} ${p.sort.getOrElse("-")}"))
+  val table = compiled(
+    router()
+      .get(
+        "/orgs/:org/:id",
+        (d: DescribedPathData) -> s"${d.org} ${d.id}",
+        about = About(parameters = {"org": "O"}),
+      )
+      .get("/people", (p: PagedQuery) -> s"page ${p.page} ${p.sort.getOrElse("-")}")
+  )
   assertEq(got(table, "/orgs/acme/7"), "200 acme 7")
   assertEq(got(table, "/people?page=2&sort=name"), "200 page 2 name")
   assertEq(got(table, "/people?page=x").take(3), "400")

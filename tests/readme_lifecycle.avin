@@ -50,7 +50,9 @@ readmeShopMain()
     Ok(ended) -> if not ended.drained then eprintln("requests were still running at the deadline")
     Err(e) -> eprintln(e.message)
 
-@test("the README's shop starts its pool before it serves, answers from it, and closes it once stopped")
+@test(
+  "the README's shop starts its pool before it serves, answers from it, and closes it once stopped"
+)
 readmeShopRuns()
   val pool = ReadmePool("postgres://localhost/shop")
   val mailed = Atomic(0)

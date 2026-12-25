@@ -22,13 +22,17 @@ val echo: Handler = r -> Response.text(
 val headerOf: Handler = r -> Response.text(200, r.header(r.param("name")).getOrElse("-"))
 
 // A router answering every verb by `echo`, and a few routes of its own.
-val echoes: Router = router().get("/e/:id", echo).post("/e/:id", echo).put("/e/:id", echo).patch("/e/:id", echo).delete(
-  "/e/:id",
-  echo,
-).options("/e/:id", echo).get("/h/:name", headerOf).get("/remote", r -> Response.text(200, r.remote.getOrElse("-"))).get(
-  "/query",
-  r -> Response.text(200, r.queryParams.map((k, v) -> s"$k=$v").mkString("&")),
-).post("/form", r -> Response.text(200, r.form().ok.get.value("name").getOrElse("-")))
+val echoes: Router = router()
+  .get("/e/:id", echo)
+  .post("/e/:id", echo)
+  .put("/e/:id", echo)
+  .patch("/e/:id", echo)
+  .delete("/e/:id", echo)
+  .options("/e/:id", echo)
+  .get("/h/:name", headerOf)
+  .get("/remote", r -> Response.text(200, r.remote.getOrElse("-")))
+  .get("/query", r -> Response.text(200, r.queryParams.map((k, v) -> s"$k=$v").mkString("&")))
+  .post("/form", r -> Response.text(200, r.form().ok.get.value("name").getOrElse("-")))
 
 // A format answering `fmt status detail`.
 val oneLine: ErrorFormat = (e, _) -> Response.text(e.status, s"fmt ${e.status} ${e.detail}".trim)
@@ -129,10 +133,12 @@ servedRemote()
 
 @test("typed input that does not read and the table's 404 and 405 are rendered by the error format in scope")
 errorFormats()
-  val table = compiled(router().errorFormat(oneLine).get(
-    "/users/:id",
-    (id: long) -> s"user $id",
-  ).get("/maybe", () -> None[string]))
+  val table = compiled(
+    router().errorFormat(oneLine).get("/users/:id", (id: long) -> s"user $id").get(
+      "/maybe",
+      () -> None[string],
+    )
+  )
   for client in [TestClient(table), TestClient.served(table)]
     defer client.close()
     assertEq(said(client.get("/users/7")), "200 user 7")
@@ -167,10 +173,14 @@ trappingInProcess()
   _ = TestClient(compiled(router().get("/boom", _ -> fail("a secret")))).get("/boom")
 
 // Streamed routes: an upload counted as it arrives, a typed one, and a response streamed in pieces.
-val streamedRoutes: Router = router().streaming("PUT", "/files/:name", r -> Response.text(200, s"${r.bodyStreamed} ${r.bodyReader().readAll().ok.get.length}")).post(
-  "/sizes",
-  (s: BodyStream) -> s"${s.reader().readAll().ok.get.length} bytes",
-).get("/count", _ -> Response.stream(200, "text/plain", counting))
+val streamedRoutes: Router = router()
+  .streaming(
+    "PUT",
+    "/files/:name",
+    r -> Response.text(200, s"${r.bodyStreamed} ${r.bodyReader().readAll().ok.get.length}"),
+  )
+  .post("/sizes", (s: BodyStream) -> s"${s.reader().readAll().ok.get.length} bytes")
+  .get("/count", _ -> Response.stream(200, "text/plain", counting))
 
 // Writes `1 2 3 `, each number a write of its own.
 counting(w: BodyWriter)
@@ -227,13 +237,24 @@ json()
 
 // A router setting a cookie at `/login`, clearing it at `/logout`, and answering the `Cookie` header
 // it is sent at `/me`.
-val sessions: Router = router().post("/login", _ -> Response.text(200, "in").withHeader("Set-Cookie", "sid=abc; Path=/").withHeader("Set-Cookie", "theme=dark; Path=/")).post("/logout", _ -> Response.text(200, "out").withHeader("Set-Cookie", "sid=; Path=/; Max-Age=0")).get(
-  "/me",
-  r -> Response.text(
-    200,
-    r.headers.filter(h -> h.0.equalsIgnoreCase("Cookie")).map(h -> h.1).mkString(" | "),
-  ),
-)
+val sessions: Router = router()
+  .post(
+    "/login",
+    _ -> Response.text(200, "in").withHeader("Set-Cookie", "sid=abc; Path=/").withHeader(
+      "Set-Cookie", "theme=dark; Path=/"
+    ),
+  )
+  .post(
+    "/logout",
+    _ -> Response.text(200, "out").withHeader("Set-Cookie", "sid=; Path=/; Max-Age=0"),
+  )
+  .get(
+    "/me",
+    r -> Response.text(
+      200,
+      r.headers.filter(h -> h.0.equalsIgnoreCase("Cookie")).map(h -> h.1).mkString(" | "),
+    ),
+  )
 
 @test("cookies a response sets are sent with the requests after, until they are cleared")
 cookies()
@@ -263,10 +284,12 @@ noCookies()
 
 @test("a redirect is answered as it is, not followed")
 redirects()
-  val table = compiled(router().get(
-    "/old",
-    _ -> Response.empty(302).withHeader("Location", "/new"),
-  ).get("/new", _ -> Response.text(200, "new")))
+  val table = compiled(
+    router().get("/old", _ -> Response.empty(302).withHeader("Location", "/new")).get(
+      "/new",
+      _ -> Response.text(200, "new"),
+    )
+  )
   for client in [TestClient(table), TestClient.served(table)]
     defer client.close()
     val r = client.get("/old")

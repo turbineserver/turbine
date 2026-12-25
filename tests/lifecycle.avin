@@ -161,7 +161,9 @@ failedStartAndStop()
   assertEq(none.run(() -> fail("never listens")).err.get, StartFailed("db", "down", []))
   assertEq(first.all(), ["start db"])
 
-@test("a service that does not stop cleanly is reported, and the services before it are still stopped")
+@test(
+  "a service that does not stop cleanly is reported, and the services before it are still stopped"
+)
 failedStopContinues()
   val log = Log()
   val life = lifecycle(
@@ -199,7 +201,9 @@ listenFails()
     other -> fail(s"expected ListenFailed, got $other")
   assertEq(life.state(), Stopped)
 
-@test("a request in flight when the stop is asked finishes before the services stop, the state draining")
+@test(
+  "a request in flight when the stop is asked finishes before the services stop, the state draining"
+)
 drainFinishesInFlight()
   val log = Log()
   val life = lifecycle([logged(log, "db")], signals = [], grace = millis(150))
@@ -338,7 +342,9 @@ secondRequestForces()
   life.requestStop()
   assertEq(forces.all(), ["forced by none status 1"])
 
-@test("SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143")
+@test(
+  "SIGTERM raised in-process drains the server, and a second SIGTERM forces the end with status 143"
+)
 terminateTwiceForces()
   val log = Log()
   val forces = Log()

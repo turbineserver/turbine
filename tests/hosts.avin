@@ -54,10 +54,12 @@ hostWildcardDepth()
 
 @test("an exact pattern beats the `*` pattern matching the same host, and deeper `*` patterns stand apart")
 hostExactBeatsWildcard()
-  val table = compiled(router().host("*.example.com", router().get("/", say("wild"))).host(
-    "a.example.com",
-    router().get("/", say("exact")),
-  ).host("*.b.example.com", router().get("/", say("deep"))))
+  val table = compiled(
+    router()
+      .host("*.example.com", router().get("/", say("wild")))
+      .host("a.example.com", router().get("/", say("exact")))
+      .host("*.b.example.com", router().get("/", say("deep")))
+  )
   assertEq(hosted(table, "a.example.com", "/"), "200 exact")
   assertEq(hosted(table, "c.example.com", "/"), "200 wild")
   assertEq(hosted(table, "b.example.com", "/"), "200 wild")
@@ -81,10 +83,10 @@ hostRequestNormalized()
 
 @test("a pattern is compared ignoring case and a trailing dot")
 hostPatternNormalized()
-  val table = compiled(router().host(
-    "API.Example.com.",
-    router().get("/", say("api")),
-  ).host("*.EXAMPLE.org", router().get("/", say("org"))))
+  val table = compiled(router().host("API.Example.com.", router().get("/", say("api"))).host(
+    "*.EXAMPLE.org",
+    router().get("/", say("org")),
+  ))
   assertEq(hosted(table, "api.example.com", "/"), "200 api")
   assertEq(hosted(table, "www.example.org", "/"), "200 org")
   assertEq(
@@ -122,7 +124,9 @@ hostMethodNotAllowed()
   assertEq(hosted(table, "api.example.com", "/x", "HEAD").split(" ")(0), "200")
   assertEq(hosted(table, "example.com", "/x", "HEAD"), "405 Method Not Allowed")
 
-@test("a host's middleware and format cover its routes and its `404`s, inside the root's middleware")
+@test(
+  "a host's middleware and format cover its routes and its `404`s, inside the root's middleware"
+)
 hostScoping()
   val table = compiled(router().use(tag("root")).get("/", say("default")).host(
     "api.example.com",
@@ -133,16 +137,23 @@ hostScoping()
   assertEq(hosted(table, "example.com", "/"), "200 root(default)")
   assertEq(hosted(table, "example.com", "/nothing"), "404 root(Not Found)")
 
-@test("a host's routes nest mounts, and a host stands under a mount, its `404` outside it the root's")
+@test(
+  "a host's routes nest mounts, and a host stands under a mount, its `404` outside it the root's"
+)
 hostAndMount()
   val api = router().get("/users/:id", say("user")).mount(
     "/admin",
     router().use(tag("admin")).get("/", say("panel")),
   )
-  val table = compiled(router().errorFormat(fmt("root")).mount(
-    "/v1",
-    router().use(tag("v1")).host("api.example.com", api).get("/status", say("v1 status")),
-  ).get("/v1/users/:id", say("default user")))
+  val table = compiled(
+    router()
+      .errorFormat(fmt("root"))
+      .mount(
+        "/v1",
+        router().use(tag("v1")).host("api.example.com", api).get("/status", say("v1 status")),
+      )
+      .get("/v1/users/:id", say("default user"))
+  )
   assertEq(hosted(table, "api.example.com", "/v1/users/7"), "200 v1(user id=7)")
   assertEq(hosted(table, "api.example.com", "/v1/admin"), "200 v1(admin(panel))")
   assertEq(hosted(table, "api.example.com", "/v1/status"), "404 v1(root 404)")
@@ -183,10 +194,12 @@ hostConflicts()
     Vector(DuplicateRoute("GET", "/a")),
   )
   assertEq(
-    problems(router().mount("/p", router().host("x.example.com", router().get("/:id", say("a")))).host(
-      "x.example.com",
-      router().get("/p/:name", say("b")),
-    )),
+    problems(
+      router().mount("/p", router().host("x.example.com", router().get("/:id", say("a")))).host(
+        "x.example.com",
+        router().get("/p/:name", say("b")),
+      )
+    ),
     Vector(DuplicateHost("x.example.com")),
   )
 
