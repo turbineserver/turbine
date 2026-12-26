@@ -12,9 +12,9 @@ import avin.uuid.Uuid
 import dev.turbineserver.turbine
 
 import dev.turbineserver.turbine.{
-  About, Answer, BodyStream, Bound, Content, Endpoint, FromBody, FromSegment, InPath, InQuery,
-  InRest, Input, Parameter, ParamType, PathRest, Place, Query, Reply, RequestBody, RouteData,
-  Router, router, Source, StatusError
+  About, Answer, BodyStream, Bound, Content, Endpoint, FromBody, FromSegment, InHeader, InPath,
+  InQuery, InRest, Input, Parameter, ParamType, PathRest, Place, Query, Reply, RequestBody,
+  RouteData, Router, router, Source, StatusError
 }
 
 // A parameter in one line: `path id: long`, its types joined by `&`, `?` after the name of one a request
